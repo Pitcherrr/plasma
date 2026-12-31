@@ -21,9 +21,9 @@ to process boot unless noted.
 
 ### Build flavours
 
-`target/bloodplayer` bundles a minimal static FFmpeg for TTFF and has no FFmpeg runtime
-dependency. `target/bloodplayer-full` (`scripts/bloodplayer build-full`, `run-full`, or
-`BLOODPLAYER_FLAVOR=full`) links the system FFmpeg libraries (the Linux distro-VLC model) and
+`target/plasma` bundles a minimal static FFmpeg for TTFF and has no FFmpeg runtime
+dependency. `target/plasma-full` (`scripts/plasma build-full`, `run-full`, or
+`PLASMA_FLAVOR=full`) links the system FFmpeg libraries (the Linux distro-VLC model) and
 therefore supports whatever containers, codecs, subtitles and protocols the installed FFmpeg
 provides (AVI, FLV, WMV, MP3, FLAC, WAV, OGG, …). Both use the same protocol and state shape;
 `kind:"audio"` is used for audio-only media. Embedded cover art is ignored when choosing the
@@ -34,7 +34,7 @@ main video stream.
 | Option | Meaning |
 | --- | --- |
 | `--size WxH` | Exact initial window size (skips screen-fit and the dimension probe). |
-| `--socket PATH` | Control socket path (default `$XDG_RUNTIME_DIR/bloodplayer-<pid>.sock`, reported in `ready`). |
+| `--socket PATH` | Control socket path (default `$XDG_RUNTIME_DIR/plasma-<pid>.sock`, reported in `ready`). |
 | `--no-socket` | No control socket. |
 | `--paused` | Open on the first frame, paused. |
 | `--start-at TIME` | Initial position (`1.5`, `500ms`, `f30`, `50%`). |
@@ -53,7 +53,7 @@ main video stream.
 | `--title TEXT` | Window title (default: basename). |
 | `--no-audio` | Do not open the audio output for this session; video plays silently and `audio.error` stays empty. Does not modify the config file. |
 | `--volume X` | Initial audio volume override, 0.0–2.0 (default from config, built-in 1.0); 0 is silent, values > 0 unmute for the session, values > 1.0 boost with clipping. Does not modify the config file unless changed via `volume`/`mute`/settings. |
-| `--config PATH` | Settings file path (overrides `$BLOODPLAYER_CONFIG` and the XDG default). |
+| `--config PATH` | Settings file path (overrides `$PLASMA_CONFIG` and the XDG default). |
 | `--queue PATH` | Append a file/URL to the initial playlist (repeatable; extra positional paths after the main one do the same). |
 | `--playlist FILE` | Load a playlist file: one path per line, blank/`#` lines ignored, relative entries resolved against the playlist directory, optional `file://` and surrounding quotes stripped. Loaded after `--queue` entries. |
 | `--sub FILE` | Load an external SRT/WebVTT subtitle file (otherwise a sibling `.srt`/`.vtt` is auto-detected for local media; embedded tracks are available through `ctl sub`). |
@@ -64,7 +64,7 @@ main video stream.
 Audio output is on by default when the media has an audio stream.  It starts with playback
 (not for `--once`, while `--paused`, or in `probe`/`frame`/`bench`) and uses
 `libpulse-simple.so.0` to reach the default PipeWire/PulseAudio sink.  Set
-`BLOODPLAYER_AUDIO_SINK=<sink>` to pick a sink by name, or use `PULSE_SERVER`/`PULSE_SINK`.
+`PLASMA_AUDIO_SINK=<sink>` to pick a sink by name, or use `PULSE_SERVER`/`PULSE_SINK`.
 If the audio library, server or stream cannot be opened, the session keeps playing silently
 and records the error in `audio.error`. Text `http://`, `https://`, HLS (`*.m3u8`) URLs are accepted wherever a path is accepted; HTTP opens enable FFmpeg reconnect
 with a bounded I/O timeout and mid-stream read failures reopen/resume at the last displayed
@@ -76,7 +76,7 @@ after the first frame for images/paused and at EOF for video).
 
 ### `frame` options
 
-`bloodplayer frame <path> --at <time> --out <file.png> [--threads MODE] [--hw MODE] [--slow-open]`.
+`plasma frame <path> --at <time> --out <file.png> [--threads MODE] [--hw MODE] [--slow-open]`.
 `--at` accepts seconds (`1.0`), milliseconds (`1500ms`), frame index (`f30` / `frame:30`) or
 percent (`50%`).  Still images ignore the time.  Output is a source-resolution RGBA PNG of the
 current decoded frame (not scaled to a window).  JSON reply includes `at_ms`, `pts_ms`,
@@ -139,7 +139,7 @@ one JSON line and closes the connection; `ok:false` replies still come back as a
  "playing":true,"eof":false,"loop":false,"speed":1.0,
  "zoom":"fit","scaler":"cubic","fullscreen":false,"headless":false,
  "present":"shm","zero_copy":false,
- "socket":"/run/user/1000/bloodplayer-1234.sock",
+ "socket":"/run/user/1000/plasma-1234.sock",
  "window":{"open":true,"width":1280,"height":720,
            "video_x":0,"video_y":0,"video_w":1280,"video_h":720,
            "presented":3,"last_commit_ms":12.075,"last_presented_ms":18.248},
@@ -157,7 +157,7 @@ one JSON line and closes the connection; `ok:false` replies still come back as a
  "settings":{"ui_scale":0.7,"volume":1.0,"muted":false,"auto_hide_ms":2500,"audio":true,
              "scaler":"cubic","zoom":"fit","audio_lang":"any","sub_lang":"auto",
              "sub_scale":1.0,"sub_pos":0.0,
-             "config":"/home/pitch/.config/bloodplayer/config","saved":false},
+             "config":"/home/pitch/.config/plasma/config","saved":false},
  "timing":{"ttff_commit_ms":12.075,"ttff_presented_ms":18.248,
            "prefetch_at_ms":0.051,"window_ready_ms":4.308,"first_frame_ms":9.533,
            "window_open_us":187,
@@ -307,11 +307,11 @@ and drags into the same session transitions as keyboard/control commands:
 
 ### Config file
 
-Settings are stored as `key=value` lines at `--config PATH`, else `$BLOODPLAYER_CONFIG`, else
-`$XDG_CONFIG_HOME/bloodplayer/config`, else `~/.config/bloodplayer/config`:
+Settings are stored as `key=value` lines at `--config PATH`, else `$PLASMA_CONFIG`, else
+`$XDG_CONFIG_HOME/plasma/config`, else `~/.config/plasma/config`:
 
 ```ini
-# bloodplayer settings (edited by the in-window settings page)
+# plasma settings (edited by the in-window settings page)
 ui_scale=0.70
 volume=1.00
 auto_hide_ms=2500
@@ -329,7 +329,7 @@ Unknown keys and invalid/out-of-range values are ignored (defaults apply).  Ever
 settings action from the panel, the main-bar mute/volume controls (volume saves on release) or
 the `ui_scale` / `volume` / `mute` / `auto_hide` / `audio` / `scaler` / `zoom` / `audio_lang` / `sub_lang` / `sub_scale` / `sub_pos` commands rewrites this file (creating
 parent directories as needed) and sets `settings.saved:true`.
-Run tests with `BLOODPLAYER_CONFIG` pointing at a temporary file so the real config is never
+Run tests with `PLASMA_CONFIG` pointing at a temporary file so the real config is never
 touched.
 
 ### Events (`--events`)
@@ -345,7 +345,7 @@ touched.
 
 ## `bench`
 
-`bloodplayer bench <path> [--repeat N] [--warm N] [--size WxH] [--threads MODE]
+`plasma bench <path> [--repeat N] [--warm N] [--size WxH] [--threads MODE]
 [--hw MODE] [--slow-open] [--zoom fit|actual] [--json]`
 
 - `cold.runs`: `N` (default 1) freshly spawned `play --once --no-socket` processes.  `wall_ms`
@@ -357,7 +357,7 @@ touched.
 - Each group has a `summary` with `min_ms`, `median_ms`, `mean_ms`, `max_ms`, `n` (or `null`
   if no run produced that metric, e.g. warm presentation feedback on a headless monitor).
 
-Use `scripts/bloodplayer bench ...` so the spawned windows automatically land on the Hyprland
+Use `scripts/plasma bench ...` so the spawned windows automatically land on the Hyprland
 virtual monitor.  On a headless compositor output the `presented` timestamp is still delivered
 but quantised by the virtual 60 Hz refresh (and occasionally delayed); treat `ttff_commit_ms`
 as the deterministic ordering metric, and `ttff_presented_ms` as the real display-refresh
@@ -367,27 +367,27 @@ latency on a physical output.
 
 ```sh
 # Inspect without a window
-./scripts/bloodplayer probe clip.mp4 | jq .
-./scripts/bloodplayer frame clip.mp4 --at f45 --out /tmp/f45.png
+./scripts/plasma probe clip.mp4 | jq .
+./scripts/plasma frame clip.mp4 --at f45 --out /tmp/f45.png
 
 # Open paused off-screen, drive, inspect, clean up
-./scripts/bloodplayer vrun play clip.mp4 --paused --socket /tmp/bp.sock --events &
-./scripts/bloodplayer ctl /tmp/bp.sock seek 1.5s
-./scripts/bloodplayer ctl /tmp/bp.sock frame /tmp/shot.png
-./scripts/bloodplayer ctl /tmp/bp.sock quit
+./scripts/plasma vrun play clip.mp4 --paused --socket /tmp/bp.sock --events &
+./scripts/plasma ctl /tmp/bp.sock seek 1.5s
+./scripts/plasma ctl /tmp/bp.sock frame /tmp/shot.png
+./scripts/plasma ctl /tmp/bp.sock quit
 
 # One-shot timing
-./scripts/bloodplayer bench clip.mp4 --repeat 5 --warm 0
+./scripts/plasma bench clip.mp4 --repeat 5 --warm 0
 
 # Headless loop / eof checks
-./target/bloodplayer play clip.mp4 --headless --loop --speed 4 --auto-exit-ms 500 --events --no-socket
+./target/plasma play clip.mp4 --headless --loop --speed 4 --auto-exit-ms 500 --events --no-socket
 
 # Playlist + subtitles + audio track + pitch-preserving speed
-./scripts/bloodplayer vrun play clip.mp4 --queue next.mp4 --socket /tmp/bp.sock --events &
-./scripts/bloodplayer ctl /tmp/bp.sock sub embedded 0
-./scripts/bloodplayer ctl /tmp/bp.sock audio_track next
-./scripts/bloodplayer ctl /tmp/bp.sock speed 2
-./scripts/bloodplayer ctl /tmp/bp.sock volume 1.5
-./scripts/bloodplayer ctl /tmp/bp.sock track next
-./scripts/bloodplayer ctl /tmp/bp.sock playlist
+./scripts/plasma vrun play clip.mp4 --queue next.mp4 --socket /tmp/bp.sock --events &
+./scripts/plasma ctl /tmp/bp.sock sub embedded 0
+./scripts/plasma ctl /tmp/bp.sock audio_track next
+./scripts/plasma ctl /tmp/bp.sock speed 2
+./scripts/plasma ctl /tmp/bp.sock volume 1.5
+./scripts/plasma ctl /tmp/bp.sock track next
+./scripts/plasma ctl /tmp/bp.sock playlist
 ```

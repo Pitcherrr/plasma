@@ -17,7 +17,7 @@ __attribute__((constructor)) static void bp_constructor(void) {
   g_boot_ns = mono_raw();
   // Keep stderr clean for the JSON protocol: FFmpeg diagnostics only surface through
   // last_error unless the user opts into verbose logging.
-  if (!getenv("BLOODPLAYER_FFMPEG_LOG")) av_log_set_level(AV_LOG_ERROR);
+  if (!getenv("PLASMA_FFMPEG_LOG")) av_log_set_level(AV_LOG_ERROR);
 }
 
 uint64_t bp_mono_ns(void) { return mono_raw(); }
@@ -54,10 +54,10 @@ char *bp_strdup_slice(const uint8_t *data, uint64_t len, const char *what) {
 
 // --- Exported time and error helpers -------------------------------------------------
 
-BP_EXPORT uint64_t bloodplayer_boot_ns(void) { return g_boot_ns; }
-BP_EXPORT uint64_t bloodplayer_now_ns(void) { return mono_raw(); }
+BP_EXPORT uint64_t plasma_boot_ns(void) { return g_boot_ns; }
+BP_EXPORT uint64_t plasma_now_ns(void) { return mono_raw(); }
 
-BP_EXPORT uint64_t bloodplayer_last_error(uint8_t *out, uint64_t cap) {
+BP_EXPORT uint64_t plasma_last_error(uint8_t *out, uint64_t cap) {
   size_t len = strlen(g_error);
   if (len > cap) len = (size_t)cap;
   if (out && cap) memcpy(out, g_error, len);

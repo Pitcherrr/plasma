@@ -113,7 +113,7 @@ depending on configuration and is likewise generated locally rather than committ
 
 ## Project license
 
-`bloodplayer` itself is released under the MIT License; see `LICENSE`.
+`plasma` itself is released under the MIT License; see `LICENSE`.
 
 ## Bundled / linked third-party components
 
@@ -121,10 +121,10 @@ depending on configuration and is likewise generated locally rather than committ
 | --- | --- | --- | --- |
 | **FFmpeg 8.1.4** | core flavour: minimal static decode/demux/network libraries; full flavour: system shared libraries | LGPL-2.1-or-later (this build has no `--enable-gpl`) | `licenses/FFmpeg-LGPL-2.1-or-later.txt`, `licenses/FFMPEG-SOURCE-OFFER.md` |
 | **OpenSSL** | HTTPS/TLS and random bytes in FFmpeg (system shared libs) | Apache-2.0 (OpenSSL 3+/4) | `licenses/Apache-2.0.txt` |
-| **libass** | optional styled ASS/SSA rendering in `bloodplayer-full` (system shared lib) | ISC | `licenses/libass-ISC.txt` |
+| **libass** | optional styled ASS/SSA rendering in `plasma-full` (system shared lib) | ISC | `licenses/libass-ISC.txt` |
 | **libdav1d** | AV1 decoding (system shared lib) | BSD-2-Clause | `licenses/libdav1d-BSD-2-Clause.txt` |
 | **Anton** | display glyph masks in `src/linux/bp_ui_glyphs.h` | SIL Open Font License 1.1 | reproduced above |
 | **Wayland / libva / libdrm / zlib / libffi** | system runtime libraries linked dynamically | MIT / Expat-style / BSD-style / zlib / MIT | provided by the operating system distribution |
 
-`bloodplayer-full` links FFmpeg (and optionally libass) from the system.  Redistributors of
+`plasma-full` links FFmpeg (and optionally libass) from the system.  Redistributors of
 that flavour must follow the system libraries' own licenses and packaging terms.

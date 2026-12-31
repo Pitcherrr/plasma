@@ -16,11 +16,11 @@ jobs:
             clang gcc make curl pkgconf zlib dav1d libva libdrm openssl libass \
             wayland wayland-protocols ffmpeg nasm libffi tar gzip
       - name: Build core (bundled minimal static FFmpeg)
-        run: ./scripts/bloodplayer build
+        run: ./scripts/plasma build
       - name: Typecheck and lint
-        run: ./scripts/bloodplayer check
+        run: ./scripts/plasma check
       - name: Unit tests
-        run: ./scripts/bloodplayer test
+        run: ./scripts/plasma test
       - name: UI unit test
         run: |
           gcc -O2 -std=c23 -Wall -Wextra -Werror -Isrc/linux tests/ui_test.c src/linux/bp_ui.c -lm -o target/ui_test
@@ -31,5 +31,5 @@ jobs:
         run: ./scripts/package.sh --no-build
       - uses: actions/upload-artifact@v4
         with:
-          name: bloodplayer-${{ github.sha }}
+          name: plasma-${{ github.sha }}
           path: dist/*

@@ -1,4 +1,4 @@
-/// `bloodplayer`: a native Wayland video player and image displayer with an agent-first CLI.
+/// `plasma`: a native Wayland video player and image displayer with an agent-first CLI.
 Workspace {
     toolchain: "0.0.23"
     members: [

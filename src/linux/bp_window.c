@@ -827,7 +827,7 @@ static int create_cursor_fallback(void) {
   if (g_win.cursor_surface || !g_win.compositor || !g_win.shm) return 0;
   const int w = 24, h = 24, stride = w * 4;
   size_t size = (size_t)stride * (size_t)h;
-  int fd = memfd_create("bloodplayer-cursor", MFD_CLOEXEC);
+  int fd = memfd_create("plasma-cursor", MFD_CLOEXEC);
   if (fd < 0) return -1;
   if (ftruncate(fd, (off_t)size) < 0) {
     close(fd);
@@ -1243,7 +1243,7 @@ static bool buffer_alloc(int width, int height, BpBuffer *out) {
   }
   int stride = width * 4;
   size_t size = (size_t)stride * (size_t)height;
-  int fd = memfd_create("bloodplayer-shm", MFD_CLOEXEC);
+  int fd = memfd_create("plasma-shm", MFD_CLOEXEC);
   if (fd < 0) {
     bp_set_error("memfd_create failed: %s", strerror(errno));
     return false;
@@ -1422,7 +1422,7 @@ int bp_window_open(const char *title, int width, int height, int flags) {
   g_win.toplevel = xdg_surface_get_toplevel(g_win.xdg_surface);
   xdg_toplevel_add_listener(g_win.toplevel, &toplevel_listener, NULL);
   xdg_toplevel_set_title(g_win.toplevel, g_win.title);
-  xdg_toplevel_set_app_id(g_win.toplevel, "bloodplayer");
+  xdg_toplevel_set_app_id(g_win.toplevel, "plasma");
   if (flags & 1) xdg_toplevel_set_fullscreen(g_win.toplevel, NULL);
   wl_surface_commit(g_win.surface);
 
@@ -1666,7 +1666,7 @@ void bp_window_draw_ui(uint8_t *buf, int stride, int width, int height) {
              g_win.dragging, g_win.drag_frac, g_win.menu_open, g_win.menu_hover, &sv);
 }
 
-#ifdef BLOODPLAYER_UI_SELF_TEST
+#ifdef PLASMA_UI_SELF_TEST
 int main(void) { return 0; }
 #endif
 
@@ -1782,24 +1782,24 @@ int bp_window_ui_overlay(uint8_t **pixels, int *width, int *height, int *stride)
 
 // --- exported FFI ---------------------------------------------------------------------
 
-BP_EXPORT uint64_t bloodplayer_window_open(const uint8_t *title, uint64_t title_len,
+BP_EXPORT uint64_t plasma_window_open(const uint8_t *title, uint64_t title_len,
                                            uint64_t width, uint64_t height, uint64_t flags) {
   char *t = NULL;
   if (title && title_len > 0) {
     t = bp_strdup_slice(title, title_len, "title");
     if (!t) return 1;
   }
-  int r = bp_window_open(t ? t : "bloodplayer", (int)width, (int)height, (int)(flags & 7));
+  int r = bp_window_open(t ? t : "plasma", (int)width, (int)height, (int)(flags & 7));
   free(t);
   return r == 0 ? 0 : 1;
 }
 
-BP_EXPORT uint64_t bloodplayer_ui_set_scale(uint64_t scale_milli) {
+BP_EXPORT uint64_t plasma_ui_set_scale(uint64_t scale_milli) {
   bp_ui_set_scale((double)scale_milli / 1000.0);
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_ui_animating(void) {
+BP_EXPORT uint64_t plasma_ui_animating(void) {
   // Only animate while the controls (and therefore the play-button fluid) are on screen.
   if (!g_win.connected || !ui_visible_now()) return 0;
   return bp_ui_fluid_animating() ? 1 : 0;
@@ -1807,7 +1807,7 @@ BP_EXPORT uint64_t bloodplayer_ui_animating(void) {
 
 // Open/close/toggle the settings panel (want: 1 open, 0 close, -1 toggle). Returns the new
 // open state. Used by the control protocol (`ctl settings open|close|toggle`).
-BP_EXPORT uint64_t bloodplayer_window_settings(int64_t want) {
+BP_EXPORT uint64_t plasma_window_settings(int64_t want) {
   bp_clear_error();
   if (!g_win.connected) {
     bp_set_error("window is not open");
@@ -1825,7 +1825,7 @@ BP_EXPORT uint64_t bloodplayer_window_settings(int64_t want) {
   return g_win.settings_open ? 1 : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_set_subtitle(const uint8_t *text, uint64_t len) {
+BP_EXPORT uint64_t plasma_window_set_subtitle(const uint8_t *text, uint64_t len) {
   if (!text || len == 0) {
     bp_ui_set_subtitle("");
     return 0;
@@ -1840,7 +1840,7 @@ BP_EXPORT uint64_t bloodplayer_window_set_subtitle(const uint8_t *text, uint64_t
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_context(int64_t x, int64_t y) {
+BP_EXPORT uint64_t plasma_window_context(int64_t x, int64_t y) {
   if (!g_win.connected) return 0;
   if (x < 0 || y < 0) {
     g_win.ctx_open = 0;
@@ -1860,13 +1860,13 @@ BP_EXPORT uint64_t bloodplayer_window_context(int64_t x, int64_t y) {
   return g_win.ctx_open ? 1 : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_set_subtitle_style(uint64_t scale_pct, uint64_t pos_pct) {
+BP_EXPORT uint64_t plasma_window_set_subtitle_style(uint64_t scale_pct, uint64_t pos_pct) {
   bp_ui_set_subtitle_style((int)(scale_pct > 10000 ? 10000 : scale_pct),
                            (int)(pos_pct > 1000 ? 1000 : pos_pct));
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_take_drop(uint8_t *out, uint64_t cap) {
+BP_EXPORT uint64_t plasma_window_take_drop(uint8_t *out, uint64_t cap) {
   if (!g_win.pending_drop) return 0;
   size_t len = strlen(g_win.pending_drop);
   if (out && cap) {
@@ -1881,18 +1881,18 @@ BP_EXPORT uint64_t bloodplayer_window_take_drop(uint8_t *out, uint64_t cap) {
   return (uint64_t)len;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_close(void) {
+BP_EXPORT uint64_t plasma_window_close(void) {
   bp_window_close();
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_size(uint64_t *out) {
+BP_EXPORT uint64_t plasma_window_size(uint64_t *out) {
   out[0] = (uint64_t)bp_window_width();
   out[1] = (uint64_t)bp_window_height();
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_set_title(const uint8_t *title, uint64_t len) {
+BP_EXPORT uint64_t plasma_window_set_title(const uint8_t *title, uint64_t len) {
   char *t = bp_strdup_slice(title, len, "title");
   if (!t) return 1;
   bp_window_set_title(t);
@@ -1900,12 +1900,12 @@ BP_EXPORT uint64_t bloodplayer_window_set_title(const uint8_t *title, uint64_t l
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_set_fullscreen(uint64_t on) {
+BP_EXPORT uint64_t plasma_window_set_fullscreen(uint64_t on) {
   bp_window_set_fullscreen(on != 0);
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_resize(uint64_t width, uint64_t height) {
+BP_EXPORT uint64_t plasma_window_resize(uint64_t width, uint64_t height) {
   if (!g_win.connected) {
     bp_set_error("window is not open");
     return 1;
@@ -1920,13 +1920,13 @@ BP_EXPORT uint64_t bloodplayer_window_resize(uint64_t width, uint64_t height) {
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_window_poll(int64_t watch_fd, int64_t timeout_ms) {
+BP_EXPORT uint64_t plasma_window_poll(int64_t watch_fd, int64_t timeout_ms) {
   return bp_window_poll(watch_fd, timeout_ms);
 }
 
-BP_EXPORT uint64_t bloodplayer_window_event(uint64_t *out) { return bp_window_next_event(out); }
+BP_EXPORT uint64_t plasma_window_event(uint64_t *out) { return bp_window_next_event(out); }
 
-BP_EXPORT uint64_t bloodplayer_window_info(uint64_t *out) {
+BP_EXPORT uint64_t plasma_window_info(uint64_t *out) {
   out[0] = (uint64_t)g_win.width;
   out[1] = (uint64_t)g_win.height;
   out[2] = g_win.presented_count;

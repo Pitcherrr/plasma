@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# End-to-end smoke test for bloodplayer. Uses only the built binary, the shell, and (to
+# End-to-end smoke test for plasma. Uses only the built binary, the shell, and (to
 # generate fixtures) the system ffmpeg CLI. Window tests run off-screen on Hyprland's virtual
 # monitor when available; otherwise they are skipped.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-BIN="$ROOT/target/bloodplayer"
+BIN="$ROOT/target/plasma"
 MEDIA="$ROOT/target/test-media"
 OUT="$ROOT/target/test-out"
 SOCK_DIR="$ROOT/target/test-out"
 mkdir -p "$MEDIA" "$OUT"
-# Keep settings isolated from the user's real ~/.config/bloodplayer/config.
-export BLOODPLAYER_CONFIG="$OUT/smoke-config.conf"
-rm -f "$BLOODPLAYER_CONFIG"
+# Keep settings isolated from the user's real ~/.config/plasma/config.
+export PLASMA_CONFIG="$OUT/smoke-config.conf"
+rm -f "$PLASMA_CONFIG"
 
 fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 expect() { [[ "$1" == *"$2"* ]] || fail "$3 (missing: $2; got: ${1:0:300})"; }
 reject() { [[ "$1" != *"$2"* ]] || fail "$3 (unexpected: $2)"; }
 
-[[ -x "$BIN" ]] || "$ROOT/scripts/bloodplayer" build >&2
+[[ -x "$BIN" ]] || "$ROOT/scripts/plasma" build >&2
 
 if [[ ! -f "$MEDIA/clip.mp4" || ! -f "$MEDIA/still.png" || ! -f "$MEDIA/still.jpg" || ! -f "$MEDIA/av_clip.mp4" || ! -f "$MEDIA/multi.mp4" || ! -f "$MEDIA/av_clip.mkv" || ! -f "$MEDIA/av_clip.srt" || ! -f "$MEDIA/audio.wav" || ! -f "$MEDIA/audio.m4a" ]]; then
   command -v ffmpeg >/dev/null 2>&1 || fail "system ffmpeg CLI is required to generate test media"
@@ -177,11 +177,11 @@ expect "$out" '"audio":{"active":false' "audio fallback inactive"
 expect "$out" '"error":"audio:' "audio fallback error recorded"
 if command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; then
   SINK="bp_smoke_$$"
-  MOD="$(pactl load-module module-null-sink sink_name="$SINK" sink_properties=device.description=BloodplayerSmoke 2>/dev/null || true)"
+  MOD="$(pactl load-module module-null-sink sink_name="$SINK" sink_properties=device.description=PlasmaSmoke 2>/dev/null || true)"
   if [[ -n "$MOD" ]]; then
     SOCK="$SOCK_DIR/audio.sock"
     rm -f "$SOCK"
-    BLOODPLAYER_AUDIO_SINK="$SINK" "$BIN" play "$MEDIA/av_clip.mp4" --headless --paused \
+    PLASMA_AUDIO_SINK="$SINK" "$BIN" play "$MEDIA/av_clip.mp4" --headless --paused \
       --socket "$SOCK" > "$OUT/audio.jsonl" 2>"$OUT/audio.err" &
     PID=$!
     trap 'pactl unload-module "$MOD" >/dev/null 2>&1 || true; kill "$PID" 2>/dev/null || true' EXIT
@@ -229,7 +229,7 @@ echo "== multi-track audio, subtitles, playlist, pitch preserve"
 # Multi-track audio + embedded mov_text subtitles (headless, no audio device).
 SOCK="$SOCK_DIR/multi.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$OUT/multi-settings.conf" "$BIN" play "$MEDIA/multi.mp4" --headless --paused \
+PLASMA_CONFIG="$OUT/multi-settings.conf" "$BIN" play "$MEDIA/multi.mp4" --headless --paused \
   --socket "$SOCK" --no-audio > "$OUT/multi.jsonl" 2>"$OUT/multi.err" &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true' EXIT
@@ -269,7 +269,7 @@ trap 'kill "$PID" 2>/dev/null || true' EXIT
 # Auto-detected sidecar SRT, explicit --sub, --no-subs and embedded mkv subrip.
 SOCK="$SOCK_DIR/subs.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$OUT/subs-settings.conf" "$BIN" play "$MEDIA/av_clip.mp4" --headless --paused \
+PLASMA_CONFIG="$OUT/subs-settings.conf" "$BIN" play "$MEDIA/av_clip.mp4" --headless --paused \
   --socket "$SOCK" --no-audio > "$OUT/subs.jsonl" 2>"$OUT/subs.err" &
 PID=$!
 wait_for_socket "$SOCK"
@@ -284,7 +284,7 @@ out="$("$BIN" play "$MEDIA/av_clip.mp4" --headless --once --no-socket --no-audio
 expect "$out" '"subtitles":{"active":false' "--no-subs disables sidecar"
 SOCK="$SOCK_DIR/mkv.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$OUT/mkv-settings.conf" "$BIN" play "$MEDIA/av_clip.mkv" --headless --paused \
+PLASMA_CONFIG="$OUT/mkv-settings.conf" "$BIN" play "$MEDIA/av_clip.mkv" --headless --paused \
   --socket "$SOCK" --no-audio > "$OUT/mkv.jsonl" 2>"$OUT/mkv.err" &
 PID=$!
 wait_for_socket "$SOCK"
@@ -304,7 +304,7 @@ trap 'kill "$PID" 2>/dev/null || true' EXIT
 # Playlist: queue/add/next/prev/remove, --playlist file, and automatic advance at EOF.
 SOCK="$SOCK_DIR/playlist.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$OUT/playlist-settings.conf" "$BIN" play "$MEDIA/clip.mp4" --queue "$MEDIA/av_clip.mp4" \
+PLASMA_CONFIG="$OUT/playlist-settings.conf" "$BIN" play "$MEDIA/clip.mp4" --queue "$MEDIA/av_clip.mp4" \
   --headless --paused --socket "$SOCK" --no-audio > "$OUT/playlist.jsonl" 2>"$OUT/playlist.err" &
 PID=$!
 wait_for_socket "$SOCK"
@@ -327,7 +327,7 @@ PID=""
 printf '#EXTM3U\n%s\n# comment\n%s\n' "$MEDIA/clip.mp4" "$MEDIA/av_clip.mp4" > "$OUT/list.m3u"
 SOCK="$SOCK_DIR/playlist2.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$OUT/playlist-settings.conf" "$BIN" play "$MEDIA/still.png" --playlist "$OUT/list.m3u" \
+PLASMA_CONFIG="$OUT/playlist-settings.conf" "$BIN" play "$MEDIA/still.png" --playlist "$OUT/list.m3u" \
   --headless --paused --socket "$SOCK" --no-audio > "$OUT/playlist2.jsonl" 2>"$OUT/playlist2.err" &
 PID=$!
 wait_for_socket "$SOCK"
@@ -369,27 +369,27 @@ echo "== full (system FFmpeg) flavour + audio-only media"
 # Core can already play audio-only AAC in MP4 (audio backdrop + wall clock when silent).
 out="$("$BIN" probe "$MEDIA/audio.m4a")"
 expect "$out" '"kind":"audio"' "probe audio-only m4a (core)"
-out="$(BLOODPLAYER_CONFIG="$OUT/audio-core.conf" "$BIN" play "$MEDIA/audio.m4a" --headless --events --no-audio --speed 4 --no-socket)"
+out="$(PLASMA_CONFIG="$OUT/audio-core.conf" "$BIN" play "$MEDIA/audio.m4a" --headless --events --no-audio --speed 4 --no-socket)"
 expect "$out" '"kind":"audio"' "core audio-only session kind"
 expect "$out" '"event":"eof"' "core audio-only reaches eof on wall clock"
 if pkg-config --exists libavformat libavcodec libswscale libswresample libavutil 2>/dev/null; then
-  "$ROOT/scripts/bloodplayer" build-full >&2
-  FULL="$ROOT/target/bloodplayer-full"
-  [[ -x "$FULL" ]] || fail "build-full did not produce bloodplayer-full"
+  "$ROOT/scripts/plasma" build-full >&2
+  FULL="$ROOT/target/plasma-full"
+  [[ -x "$FULL" ]] || fail "build-full did not produce plasma-full"
   for f in audio.wav audio.flac audio.mp3 audio.ogg; do
     [[ -f "$MEDIA/$f" ]] || continue
     out="$("$FULL" probe "$MEDIA/$f")"
     expect "$out" '"ok":true' "full probe $f"
     expect "$out" '"kind":"audio"' "full probe $f kind audio"
     expect "$out" '"duration_ms":1500.000' "full probe $f duration"
-    out="$(BLOODPLAYER_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/$f" --headless --events --no-audio --speed 4 --no-socket)"
+    out="$(PLASMA_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/$f" --headless --events --no-audio --speed 4 --no-socket)"
     expect "$out" '"event":"ready"' "full play $f"
     expect "$out" '"event":"eof"' "full play $f eof"
   done
   # Audio-only session control: seek/step/pause/play and timeline duration.
   SOCK="$SOCK_DIR/audioonly.sock"
   rm -f "$SOCK"
-  BLOODPLAYER_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/audio.mp3" --headless --paused \
+  PLASMA_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/audio.mp3" --headless --paused \
     --socket "$SOCK" --no-audio > "$OUT/audioonly.jsonl" 2>"$OUT/audioonly.err" &
   PID=$!
   wait_for_socket "$SOCK"
@@ -422,7 +422,7 @@ if pkg-config --exists libavformat libavcodec libswscale libswresample libavutil
   if [[ -f "$MEDIA/chapters.mkv" ]]; then
     SOCK="$SOCK_DIR/chapters.sock"
     rm -f "$SOCK"
-    BLOODPLAYER_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/chapters.mkv" --headless --paused \
+    PLASMA_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/chapters.mkv" --headless --paused \
       --socket "$SOCK" --no-audio > "$OUT/chapters.jsonl" 2>"$OUT/chapters.err" &
     PID=$!
     wait_for_socket "$SOCK"
@@ -453,7 +453,7 @@ if pkg-config --exists libavformat libavcodec libswscale libswresample libavutil
   # ASS sidecar: styled via libass in full build (cues count may be 0), plain fallback in core.
   SOCK="$SOCK_DIR/ass.sock"
   rm -f "$SOCK"
-  BLOODPLAYER_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/clip.mp4" --headless --paused \
+  PLASMA_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/clip.mp4" --headless --paused \
     --socket "$SOCK" --no-audio --sub "$MEDIA/style.ass" > "$OUT/ass.jsonl" 2>"$OUT/ass.err" &
   PID=$!
   wait_for_socket "$SOCK"
@@ -467,7 +467,7 @@ if pkg-config --exists libavformat libavcodec libswscale libswresample libavutil
     [[ -f "$MEDIA/$f" ]] || continue
     out="$("$FULL" probe "$MEDIA/$f")"
     expect "$out" '"kind":"video"' "full probe $f"
-    out="$(BLOODPLAYER_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/$f" --headless --events --no-audio --speed 4 --no-socket)"
+    out="$(PLASMA_CONFIG="$OUT/full-audio.conf" "$FULL" play "$MEDIA/$f" --headless --events --no-audio --speed 4 --no-socket)"
     expect "$out" '"event":"eof"' "full play $f eof"
   done
 else
@@ -480,7 +480,7 @@ CFG="$OUT/settings.conf"
 rm -f "$CFG"
 SOCK="$SOCK_DIR/settings.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$CFG" "$BIN" play "$MEDIA/clip.mp4" --headless --paused --socket "$SOCK" \
+PLASMA_CONFIG="$CFG" "$BIN" play "$MEDIA/clip.mp4" --headless --paused --socket "$SOCK" \
   > "$OUT/settings.jsonl" 2>"$OUT/settings.err" &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true' EXIT
@@ -542,7 +542,7 @@ trap 'kill "$PID" 2>/dev/null || true' EXIT
 # A new session reloads the saved settings; CLI --volume/--no-audio override without saving.
 SOCK="$SOCK_DIR/settings2.sock"
 rm -f "$SOCK"
-BLOODPLAYER_CONFIG="$CFG" "$BIN" play "$MEDIA/clip.mp4" --headless --paused --socket "$SOCK" \
+PLASMA_CONFIG="$CFG" "$BIN" play "$MEDIA/clip.mp4" --headless --paused --socket "$SOCK" \
   --volume 0.2 --no-audio > "$OUT/settings2.jsonl" 2>"$OUT/settings2.err" &
 PID=$!
 wait_for_socket "$SOCK"
@@ -670,8 +670,8 @@ if [[ $VDISPLAY == 1 ]]; then
   out="$("$BIN" ctl "$SOCK" settings close)"
   expect "$out" '"ok":true' "ctl settings close"
   if command -v jq >/dev/null 2>&1; then
-    mon="$(hyprctl clients -j 2>/dev/null | jq -r --argjson pid "$PID" '.[] | select(.class == "bloodplayer" and .pid == $pid) | .workspace.name' | head -1)"
-    [[ "$mon" == "bp-agent" ]] || fail "bloodplayer window not routed to virtual workspace (got: $mon)"
+    mon="$(hyprctl clients -j 2>/dev/null | jq -r --argjson pid "$PID" '.[] | select(.class == "plasma" and .pid == $pid) | .workspace.name' | head -1)"
+    [[ "$mon" == "bp-agent" ]] || fail "plasma window not routed to virtual workspace (got: $mon)"
   fi
   out="$("$BIN" ctl "$SOCK" resize 480x270)"
   expect "$out" '"width":480' "ctl resize"
@@ -696,8 +696,8 @@ if [[ $VDISPLAY == 1 ]]; then
   out="$("$ROOT/scripts/vdisplay.sh" run -- "$BIN" play "$MEDIA/clip.mp4" --once --no-socket)"
   expect "$out" '"ok":true' "video --once"
   [[ "$out" != *'"ttff_presented_ms":null'* ]] || fail "video presented timing missing"
-  if [[ -x "$ROOT/target/bloodplayer-full" && -f "$MEDIA/audio.mp3" ]]; then
-    out="$("$ROOT/scripts/vdisplay.sh" run -- "$ROOT/target/bloodplayer-full" play "$MEDIA/audio.mp3" --once --no-socket --no-audio --present dmabuf)"
+  if [[ -x "$ROOT/target/plasma-full" && -f "$MEDIA/audio.mp3" ]]; then
+    out="$("$ROOT/scripts/vdisplay.sh" run -- "$ROOT/target/plasma-full" play "$MEDIA/audio.mp3" --once --no-socket --no-audio --present dmabuf)"
     expect "$out" '"ok":true' "audio-only window --once dmabuf (full)"
     expect "$out" '"kind":"audio"' "audio-only window kind"
     [[ "$out" != *'"ttff_presented_ms":null'* ]] || fail "audio-only presented timing missing"
@@ -714,7 +714,7 @@ if [[ $VDISPLAY == 1 ]]; then
   # buffer height must be computed after the context state is published).
   SOCK="$SOCK_DIR/dmabuf_ctx.sock"
   rm -f "$SOCK"
-  BLOODPLAYER_CONFIG="$OUT/dmabuf-ctx.conf" "$BIN" play "$MEDIA/clip.mp4" --paused --present dmabuf \
+  PLASMA_CONFIG="$OUT/dmabuf-ctx.conf" "$BIN" play "$MEDIA/clip.mp4" --paused --present dmabuf \
     --size 640x360 --no-audio --socket "$SOCK" > "$OUT/dmabuf_ctx.jsonl" 2>"$OUT/dmabuf_ctx.err" &
   PID=$!
   wait_for_socket "$SOCK"
@@ -730,7 +730,7 @@ if [[ $VDISPLAY == 1 ]]; then
   trap - EXIT
 
   echo "== bench"
-  out="$("$ROOT/scripts/bloodplayer" bench "$MEDIA/clip.mp4" --repeat 1 --warm 1 --size 640x360)"
+  out="$("$ROOT/scripts/plasma" bench "$MEDIA/clip.mp4" --repeat 1 --warm 1 --size 640x360)"
   expect "$out" '"ok":true' "bench ok"
   expect "$out" '"cold":{"runs":[{' "bench cold runs"
   expect "$out" '"ttff_commit_ms":{"min_ms":' "bench summary"

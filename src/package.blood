@@ -1,10 +1,10 @@
-/// `bloodplayer`: a native Wayland video player and image displayer.
+/// `plasma`: a native Wayland video player and image displayer.
 Package {
-    name: "bloodplayer"
+    name: "plasma"
     caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
     test_caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net]
     ffi: .Some { value: Ffi {
-        symbols: ["bloodplayer_*"]
+        symbols: ["plasma_*"]
         linux: Link {
             c_sources: [
                 "linux/host.c",

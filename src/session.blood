@@ -1,5 +1,5 @@
 /// Interactive playback session: Wayland window + media clock + agent control socket.
-namespace bloodplayer
+namespace plasma
 
 pub struct Session {
     pub path: str,
@@ -1973,7 +1973,7 @@ fn session_cleanup(mut s: Session) needs { Host } {
 
 fn default_socket_path(pid: i64) -> str needs { std.sys.Env } {
     let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
-    "$dir/bloodplayer-$pid.sock"
+    "$dir/plasma-$pid.sock"
 }
 
 /// Run a player session from parsed options. Returns the process exit status.

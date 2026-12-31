@@ -717,7 +717,7 @@ fail:
 // --- NVIDIA CUDA <-> GL interop (NVDEC frames) ----------------------------------------
 
 static int gpu_dbg(void) {
-  const char *e = getenv("BLOODPLAYER_GPU_DEBUG");
+  const char *e = getenv("PLASMA_GPU_DEBUG");
   return e && *e;
 }
 
@@ -932,7 +932,7 @@ int bp_gpu_init(void) {
   bp_clear_error();
   if (g_gpu.ready) return 0;
   if (gpu_load_libraries() != 0) return -1;
-  const char *envdev = getenv("BLOODPLAYER_GPU_DEVICE");
+  const char *envdev = getenv("PLASMA_GPU_DEVICE");
   GpuCandidate best;
   memset(&best, 0, sizeof(best));
   best.drm_fd = -1;
@@ -1024,23 +1024,23 @@ int bp_gpu_set_scaler(int quality, const char *src, size_t len) {
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_gpu_init(void) { return bp_gpu_init() == 0 ? 0 : 1; }
-BP_EXPORT uint64_t bloodplayer_gpu_set_scaler(uint64_t quality, const uint8_t *src,
+BP_EXPORT uint64_t plasma_gpu_init(void) { return bp_gpu_init() == 0 ? 0 : 1; }
+BP_EXPORT uint64_t plasma_gpu_set_scaler(uint64_t quality, const uint8_t *src,
                                               uint64_t len) {
   bp_clear_error();
   int r = bp_gpu_set_scaler((int)quality, (const char *)src, (size_t)len);
   return r == 0 ? 0 : 1;
 }
 
-BP_EXPORT uint64_t bloodplayer_gpu_shutdown(void) {
+BP_EXPORT uint64_t plasma_gpu_shutdown(void) {
   bp_gpu_shutdown();
   return 0;
 }
-BP_EXPORT uint64_t bloodplayer_gpu_last_zero_copy(void) {
+BP_EXPORT uint64_t plasma_gpu_last_zero_copy(void) {
   return g_gpu.last_zero_copy ? 1 : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_gpu_present(uint64_t media, uint64_t mode, const uint64_t *ui,
+BP_EXPORT uint64_t plasma_gpu_present(uint64_t media, uint64_t mode, const uint64_t *ui,
                                            uint64_t ui_len, uint64_t *out, uint64_t out_len) {
   (void)out_len;
   bp_clear_error();

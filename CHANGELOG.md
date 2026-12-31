@@ -4,9 +4,9 @@
 
 ### Added
 
-- Two build flavours: bundled minimal static FFmpeg (`bloodplayer`) and system-FFmpeg
-  `bloodplayer-full` (the Linux distro-VLC model), with `build-full`, `run-full`, `vrun-full`,
-  `BLOODPLAYER_FLAVOR=full` and `--scaler`.
+- Two build flavours: bundled minimal static FFmpeg (`plasma`) and system-FFmpeg
+  `plasma-full` (the Linux distro-VLC model), with `build-full`, `run-full`, `vrun-full`,
+  `PLASMA_FLAVOR=full` and `--scaler`.
 - Audio-only playback (`kind:"audio"`) with embedded cover-art backdrops or an ink/wine
   glow, timeline seeking, speed, loop/playlist support.
 - Subtitles: sidecar SRT/WebVTT auto-detection and `--sub`; embedded SubRip/ASS/SSA/WebVTT
@@ -37,6 +37,8 @@
 
 ### Distribution
 
+- Renamed the project, binaries, package, config path, environment variables and FFI symbols
+  from `bloodplayer` to **`plasma`** (a media player written in Blood).
 - MIT project license; third-party license texts and FFmpeg source/relinking offer.
 - `scripts/package.sh` builds reproducible source and binary tarballs with SHA-256 sums,
   desktop file, SVG icon, man page and install script.

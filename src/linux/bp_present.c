@@ -1,7 +1,7 @@
 // Present the media host's current frame into the Wayland window's shm buffer.
 #include "bp_internal.h"
 
-BP_EXPORT uint64_t bloodplayer_present(uint64_t media, uint64_t mode, const uint64_t *ui,
+BP_EXPORT uint64_t plasma_present(uint64_t media, uint64_t mode, const uint64_t *ui,
                                        uint64_t ui_len, uint64_t *out, uint64_t out_len) {
   (void)out_len;
   bp_clear_error();

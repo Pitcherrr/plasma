@@ -1,20 +1,20 @@
-.TH BLOODPLAYER 1 "December 2026" "bloodplayer 0.2.0" "User Commands"
+.TH plasma 1 "December 2026" "plasma 0.2.0" "User Commands"
 .SH NAME
-bloodplayer \- Plasma, a media player written in Blood (native Wayland, agent-first)
+plasma \- Plasma, a media player written in Blood (native Wayland, agent-first)
 .SH SYNOPSIS
-.B bloodplayer
+.B plasma
 .I command
 .RI [ arguments ... ]
 .SH DESCRIPTION
-.B bloodplayer
+.B plasma
 is a native Wayland media player built in Blood with a minimal native host for Wayland,
 FFmpeg, audio and GPU presentation.  Every command prints one JSON line; a running player
 is controlled through a Unix socket using JSON replies.
 .PP
 The default
-.B bloodplayer
+.B plasma
 binary bundles a minimal static FFmpeg for fast startup and common formats.  The optional
-.B bloodplayer-full
+.B plasma-full
 binary links the system FFmpeg libraries (the Linux distro-VLC model) and inherits all
 containers, codecs and protocols the installed FFmpeg provides.  Both share the same
 protocol, UI and configuration.
@@ -97,7 +97,7 @@ Subtitle preference (auto|off|any|3-letter code) / preferred audio language.
 Subtitle size multiplier (0.5\-2.5) / vertical raise (0\-100).
 .TP
 .B --config PATH
-Settings file (default $BLOODPLAYER_CONFIG or $XDG_CONFIG_HOME/bloodplayer/config).
+Settings file (default $PLASMA_CONFIG or $XDG_CONFIG_HOME/plasma/config).
 .SH CONTROL SOCKET
 One request per connection, one JSON reply per request.  Common commands include
 .BR state ,
@@ -142,18 +142,18 @@ flyout (0\-200%); right click opens the compact context menu; drag a media file 
 window to open it.  Speed stamp selects 0.25x\-4x; sliders stamp opens settings.
 .SH FILES
 .TP
-.I ~/.config/bloodplayer/config
+.I ~/.config/plasma/config
 Saved settings (ui_scale, volume, muted, audio, auto_hide_ms, scaler, zoom, audio_lang,
-sub_lang, sub_scale, sub_pos).  Overridden by --config, $BLOODPLAYER_CONFIG or
-$XDG_CONFIG_HOME/bloodplayer/config.
+sub_lang, sub_scale, sub_pos).  Overridden by --config, $PLASMA_CONFIG or
+$XDG_CONFIG_HOME/plasma/config.
 .SH ENVIRONMENT
-.B BLOODPLAYER_CONFIG
+.B PLASMA_CONFIG
 settings file path;
-.B BLOODPLAYER_AUDIO_SINK
+.B PLASMA_AUDIO_SINK
 PulseAudio/PipeWire sink name;
-.B BLOODPLAYER_FLAVOR
-use the full binary with scripts/bloodplayer when set to full;
-.B BLOODPLAYER_GPU_DEVICE
+.B PLASMA_FLAVOR
+use the full binary with scripts/plasma when set to full;
+.B PLASMA_GPU_DEVICE
 DRM render node override.
 .SH LICENSE
 MIT.  Third-party notices and licenses are in THIRD-PARTY-NOTICES.md and licenses/.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build release artifacts under dist/:
-#   bloodplayer-<ver>-src.tar.gz                   complete source tree (no generated vendor/toolchain)
-#   bloodplayer-<ver>-linux-<arch>.tar.gz          core + full binaries, desktop/icon/man/docs + install.sh
+#   plasma-<ver>-src.tar.gz                   complete source tree (no generated vendor/toolchain)
+#   plasma-<ver>-linux-<arch>.tar.gz          core + full binaries, desktop/icon/man/docs + install.sh
 #   SHA256SUMS                                     checksums for the tarballs
 #
 # Usage: scripts/package.sh [--no-build] [--source-only]
@@ -36,25 +36,25 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 
 if [[ $NO_BUILD == 0 ]]; then
-  "$ROOT/scripts/bloodplayer" build
+  "$ROOT/scripts/plasma" build
   if pkg-config --exists libavformat libavcodec libswscale libswresample libavutil 2>/dev/null; then
-    "$ROOT/scripts/bloodplayer" build-full
+    "$ROOT/scripts/plasma" build-full
   else
     echo "package.sh: system FFmpeg dev files missing; packaging core binary only" >&2
   fi
 fi
 
-if [[ -x "$ROOT/target/bloodplayer" ]]; then
-  BINVER="$("$ROOT/target/bloodplayer" version)"
+if [[ -x "$ROOT/target/plasma" ]]; then
+  BINVER="$("$ROOT/target/plasma" version)"
   [[ "$BINVER" == *"\"version\":\"$VERSION\""* ]] || {
-    echo "package.sh: target/bloodplayer version does not match VERSION=$VERSION" >&2
+    echo "package.sh: target/plasma version does not match VERSION=$VERSION" >&2
     echo "$BINVER" >&2
     exit 1
   }
 fi
 
 # ---- source tarball ---------------------------------------------------------------
-SRC_NAME="bloodplayer-$VERSION"
+SRC_NAME="plasma-$VERSION"
 SRC_DIR="$STAGE/$SRC_NAME"
 mkdir -p "$SRC_DIR"
 for item in README.md LICENSE THIRD-PARTY-NOTICES.md CHANGELOG.md VERSION .gitignore \
@@ -67,29 +67,29 @@ tar -C "$STAGE" -czf "$DIST/$SRC_NAME-src.tar.gz" "$SRC_NAME"
 
 # ---- binary tarball ---------------------------------------------------------------
 if [[ $SOURCE_ONLY == 0 ]]; then
-  [[ -x "$ROOT/target/bloodplayer" ]] || {
-    echo "package.sh: target/bloodplayer missing (run without --no-build or build first)" >&2
+  [[ -x "$ROOT/target/plasma" ]] || {
+    echo "package.sh: target/plasma missing (run without --no-build or build first)" >&2
     exit 1
   }
-  BIN_NAME="bloodplayer-$VERSION-linux-$ARCH"
+  BIN_NAME="plasma-$VERSION-linux-$ARCH"
   BIN_DIR="$STAGE/$BIN_NAME"
   mkdir -p "$BIN_DIR/bin" "$BIN_DIR/share/applications" \
            "$BIN_DIR/share/icons/hicolor/scalable/apps" "$BIN_DIR/share/man/man1" \
-           "$BIN_DIR/share/doc/bloodplayer/licenses"
-  cp "$ROOT/target/bloodplayer" "$BIN_DIR/bin/bloodplayer"
-  if [[ -x "$ROOT/target/bloodplayer-full" ]]; then
-    cp "$ROOT/target/bloodplayer-full" "$BIN_DIR/bin/bloodplayer-full"
+           "$BIN_DIR/share/doc/plasma/licenses"
+  cp "$ROOT/target/plasma" "$BIN_DIR/bin/plasma"
+  if [[ -x "$ROOT/target/plasma-full" ]]; then
+    cp "$ROOT/target/plasma-full" "$BIN_DIR/bin/plasma-full"
   fi
-  cp "$ROOT/packaging/bloodplayer.desktop" "$BIN_DIR/share/applications/"
-  cp "$ROOT/packaging/bloodplayer.svg" "$BIN_DIR/share/icons/hicolor/scalable/apps/"
-  cp "$ROOT/packaging/bloodplayer.1" "$BIN_DIR/share/man/man1/"
+  cp "$ROOT/packaging/plasma.desktop" "$BIN_DIR/share/applications/"
+  cp "$ROOT/packaging/plasma.svg" "$BIN_DIR/share/icons/hicolor/scalable/apps/"
+  cp "$ROOT/packaging/plasma.1" "$BIN_DIR/share/man/man1/"
   cp "$ROOT/packaging/install.sh" "$BIN_DIR/install.sh"
-  chmod +x "$BIN_DIR/install.sh" "$BIN_DIR/bin/bloodplayer"
-  [[ -x "$BIN_DIR/bin/bloodplayer-full" ]] && chmod +x "$BIN_DIR/bin/bloodplayer-full"
+  chmod +x "$BIN_DIR/install.sh" "$BIN_DIR/bin/plasma"
+  [[ -x "$BIN_DIR/bin/plasma-full" ]] && chmod +x "$BIN_DIR/bin/plasma-full"
   for doc in README.md LICENSE THIRD-PARTY-NOTICES.md CHANGELOG.md VERSION; do
-    cp "$ROOT/$doc" "$BIN_DIR/share/doc/bloodplayer/"
+    cp "$ROOT/$doc" "$BIN_DIR/share/doc/plasma/"
   done
-  cp "$ROOT"/licenses/* "$BIN_DIR/share/doc/bloodplayer/licenses/"
+  cp "$ROOT"/licenses/* "$BIN_DIR/share/doc/plasma/licenses/"
   tar -C "$STAGE" -czf "$DIST/$BIN_NAME.tar.gz" "$BIN_NAME"
 fi
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the pinned Blood 0.0.23 compiler + std store under .toolchain/.
-# No workspace packages are needed: bloodplayer only uses std and its own native host.
+# No workspace packages are needed: plasma only uses std and its own native host.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,7 +30,7 @@ if [[ -x "$DEST/bin/blood" && -s "$DEST/bin/std-store/sysroot.k2" ]]; then
 fi
 
 mkdir -p "$ROOT/.toolchain"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/bloodplayer-tc.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/plasma-tc.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 URL="https://github.com/anomalyco/blood/releases/download/v${VER}/${ASSET}"
 echo "setup-toolchain: downloading ${ASSET}..." >&2

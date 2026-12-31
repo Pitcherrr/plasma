@@ -1,5 +1,5 @@
 /// Small formatting, parsing, and output helpers shared by the CLI and session layers.
-namespace bloodplayer
+namespace plasma
 
 pub fn now_ns() -> u64 needs { Host } { Host.now_ns() }
 

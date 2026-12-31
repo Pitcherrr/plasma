@@ -11,9 +11,9 @@
 
 static void sock_error(const char *what) { bp_set_error("%s: %s", what, strerror(errno)); }
 
-BP_EXPORT int64_t bloodplayer_pid(void) { return (int64_t)getpid(); }
+BP_EXPORT int64_t plasma_pid(void) { return (int64_t)getpid(); }
 
-BP_EXPORT int64_t bloodplayer_ctl_listen(const uint8_t *path, uint64_t len) {
+BP_EXPORT int64_t plasma_ctl_listen(const uint8_t *path, uint64_t len) {
   bp_clear_error();
   char *p = bp_strdup_slice(path, len, "socket path");
   if (!p) return -1;
@@ -49,7 +49,7 @@ BP_EXPORT int64_t bloodplayer_ctl_listen(const uint8_t *path, uint64_t len) {
   return (int64_t)fd;
 }
 
-BP_EXPORT int64_t bloodplayer_ctl_accept(int64_t listener) {
+BP_EXPORT int64_t plasma_ctl_accept(int64_t listener) {
   if (listener < 0) return -1;
   int fd = accept4((int)listener, NULL, NULL, SOCK_CLOEXEC);
   if (fd < 0) return -1;
@@ -59,14 +59,14 @@ BP_EXPORT int64_t bloodplayer_ctl_accept(int64_t listener) {
   return (int64_t)fd;
 }
 
-BP_EXPORT int64_t bloodplayer_ctl_read(int64_t fd, uint8_t *out, uint64_t cap) {
+BP_EXPORT int64_t plasma_ctl_read(int64_t fd, uint8_t *out, uint64_t cap) {
   if (fd < 0 || !out || cap == 0) return -1;
   ssize_t n = read((int)fd, out, (size_t)cap);
   if (n < 0) return -1;
   return (int64_t)n;
 }
 
-BP_EXPORT int64_t bloodplayer_ctl_write(int64_t fd, const uint8_t *bytes, uint64_t len) {
+BP_EXPORT int64_t plasma_ctl_write(int64_t fd, const uint8_t *bytes, uint64_t len) {
   if (fd < 0) return -1;
   size_t off = 0;
   while (off < len) {
@@ -80,12 +80,12 @@ BP_EXPORT int64_t bloodplayer_ctl_write(int64_t fd, const uint8_t *bytes, uint64
   return 0;
 }
 
-BP_EXPORT int64_t bloodplayer_ctl_close(int64_t fd) {
+BP_EXPORT int64_t plasma_ctl_close(int64_t fd) {
   if (fd >= 0) close((int)fd);
   return 0;
 }
 
-BP_EXPORT int64_t bloodplayer_ctl_connect(const uint8_t *path, uint64_t len) {
+BP_EXPORT int64_t plasma_ctl_connect(const uint8_t *path, uint64_t len) {
   bp_clear_error();
   char *p = bp_strdup_slice(path, len, "socket path");
   if (!p) return -1;
@@ -116,7 +116,7 @@ BP_EXPORT int64_t bloodplayer_ctl_connect(const uint8_t *path, uint64_t len) {
   return (int64_t)fd;
 }
 
-BP_EXPORT int64_t bloodplayer_unlink(const uint8_t *path, uint64_t len) {
+BP_EXPORT int64_t plasma_unlink(const uint8_t *path, uint64_t len) {
   char *p = bp_strdup_slice(path, len, "path");
   if (!p) return -1;
   int r = unlink(p);

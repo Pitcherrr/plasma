@@ -1,5 +1,5 @@
 /// Command-line options for `play` / `image` and a small flag parser.
-namespace bloodplayer
+namespace plasma
 
 pub struct Options {
     pub path: str,

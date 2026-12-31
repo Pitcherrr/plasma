@@ -1,5 +1,5 @@
 /// Media metadata and decode control over the native FFmpeg host.
-namespace bloodplayer
+namespace plasma
 
 @derive(Copy)
 pub struct MediaMeta {

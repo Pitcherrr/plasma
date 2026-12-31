@@ -1,9 +1,9 @@
 ---
-name: bloodplayer
-description: Build, drive, test, or benchmark bloodplayer (native Wayland video player and image displayer in Blood). Use for any task touching its Blood code, Wayland/FFmpeg host, agent control protocol, virtual display testing, or TTFF optimisation.
+name: plasma
+description: Build, drive, test, or benchmark plasma (native Wayland video player and image displayer in Blood). Use for any task touching its Blood code, Wayland/FFmpeg host, agent control protocol, virtual display testing, or TTFF optimisation.
 ---
 
-# bloodplayer
+# plasma
 
 Native Wayland video player + image displayer written in Blood, driven from the CLI and a Unix
 control socket.  One process = one window.  Design: [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md);
@@ -11,8 +11,8 @@ protocol: [docs/PROTOCOL.md](../../docs/PROTOCOL.md); TTFF: [docs/TTFF.md](../..
 
 ## Non-negotiables
 
-- **Never open test windows on the user's physical display.**  Use `scripts/bloodplayer vrun ...`
-  or `scripts/bloodplayer bench ...` (they route `bloodplayer` windows to a headless Hyprland
+- **Never open test windows on the user's physical display.**  Use `scripts/plasma vrun ...`
+  or `scripts/plasma bench ...` (they route `plasma` windows to a headless Hyprland
   virtual monitor via `scripts/vdisplay.sh`), or pass `--headless` when no window is needed.
   If you start `scripts/vdisplay.sh start` yourself, always `scripts/vdisplay.sh stop` when done
   and verify `scripts/vdisplay.sh status` reports `monitor_exists:false`.
@@ -32,11 +32,11 @@ protocol: [docs/PROTOCOL.md](../../docs/PROTOCOL.md); TTFF: [docs/TTFF.md](../..
   toolkits/shared FFmpeg/Python to the repo.
 - **Never play test audio on the user's speakers.**  In tests and off-screen runs use
   `--no-audio`, an unreachable `PULSE_SERVER`, or a temporary null sink and
-  `BLOODPLAYER_AUDIO_SINK=<sink>` (see `tests/smoke.sh`).  Do not change the user's default
+  `PLASMA_AUDIO_SINK=<sink>` (see `tests/smoke.sh`).  Do not change the user's default
   sink/server.
 - **Never touch the user's real config in tests.**  Settings live in
-  `$BLOODPLAYER_CONFIG` / `--config` / `~/.config/bloodplayer/config`; set
-  `BLOODPLAYER_CONFIG=<temp file>` for every test session (smoke.sh exports one under
+  `$PLASMA_CONFIG` / `--config` / `~/.config/plasma/config`; set
+  `PLASMA_CONFIG=<temp file>` for every test session (smoke.sh exports one under
   `target/test-out/`).  Settings commands (`volume`, `ui_scale`, `auto_hide`, `audio`) and the
   settings panel auto-save the file on every change; `--volume`/`--no-audio` CLI flags are
   session-only overrides and do not write it.
@@ -52,16 +52,16 @@ protocol: [docs/PROTOCOL.md](../../docs/PROTOCOL.md); TTFF: [docs/TTFF.md](../..
 ## Build / iterate
 
 ```sh
-./scripts/bloodplayer setup     # once: Blood 0.0.23 + minimal FFmpeg (needs clang, gcc/make, dav1d, zlib, nasm optional)
-./scripts/bloodplayer build        # target/bloodplayer (bundled minimal static FFmpeg)
-./scripts/bloodplayer build-full   # target/bloodplayer-full (system FFmpeg, VLC-Linux model)
-./scripts/bloodplayer run-full ... # run the full flavour (or BLOODPLAYER_FLAVOR=full)
-./scripts/bloodplayer check     # blood check + lint (must be 0 findings)
-./scripts/bloodplayer test      # Blood unit tests (src/*_tests.blood)
+./scripts/plasma setup     # once: Blood 0.0.23 + minimal FFmpeg (needs clang, gcc/make, dav1d, zlib, nasm optional)
+./scripts/plasma build        # target/plasma (bundled minimal static FFmpeg)
+./scripts/plasma build-full   # target/plasma-full (system FFmpeg, VLC-Linux model)
+./scripts/plasma run-full ... # run the full flavour (or PLASMA_FLAVOR=full)
+./scripts/plasma check     # blood check + lint (must be 0 findings)
+./scripts/plasma test      # Blood unit tests (src/*_tests.blood)
 ./tests/smoke.sh                # end-to-end: probe/frame/headless session/window on vdisplay/bench
 ```
 
-Edit Swift-like Blood files under `src/` and C under `src/linux/`, then `./scripts/bloodplayer build`.
+Edit Swift-like Blood files under `src/` and C under `src/linux/`, then `./scripts/plasma build`.
 Blood syntax highlights: `let` (no `let mut`), explicit `pub`/`priv`, `needs { ... }` services on
 every function using FFI/stdio/env, `mut s` at call sites for mutable args, `?`/`??`/`catch`,
 `Option` = `.Some(x)`/`.None`, no trailing semicolons in new code.
@@ -69,36 +69,36 @@ every function using FFI/stdio/env, `mut s` at call sites for mutable args, `?`/
 ## Driving a session
 
 ```sh
-./scripts/bloodplayer vrun play clip.mp4 --paused --socket /tmp/bp.sock --events &
-./scripts/bloodplayer ctl /tmp/bp.sock state
-./scripts/bloodplayer ctl /tmp/bp.sock seek 1.5s          # or f30, 50%, +2s, -10f, start, end
-./scripts/bloodplayer ctl /tmp/bp.sock step 2             # pauses; next/back also pause
-./scripts/bloodplayer ctl /tmp/bp.sock speed 2              # pitch-preserving WSOLA by default
-./scripts/bloodplayer ctl /tmp/bp.sock pitch off            # on|off|toggle: legacy resample pitch-shift
-./scripts/bloodplayer ctl /tmp/bp.sock volume 0.5          # 0..2, live + saved (>0 unmutes, >1 boosts)
-./scripts/bloodplayer ctl /tmp/bp.sock mute on              # main-bar mute state, saved to config
-./scripts/bloodplayer ctl /tmp/bp.sock audio_track next     # n|next|prev, live track switch
-./scripts/bloodplayer ctl /tmp/bp.sock sub embedded 0       # or on|off|next|/path/file.srt
-./scripts/bloodplayer ctl /tmp/bp.sock queue next.mp4       # append playlist entry (or playlist add)
-./scripts/bloodplayer ctl /tmp/bp.sock track next           # n|next|prev; next/prev alone step frames
-./scripts/bloodplayer ctl /tmp/bp.sock playlist             # current playlist state (count/index/items)
-./scripts/bloodplayer ctl /tmp/bp.sock ui_scale 0.8        # UI size 0.5..1.5 (0.7 default = 70%)
-./scripts/bloodplayer ctl /tmp/bp.sock auto_hide 3000      # controls auto-hide delay in ms
-./scripts/bloodplayer ctl /tmp/bp.sock audio off           # mute/disable audio (on|off|toggle)
-./scripts/bloodplayer ctl /tmp/bp.sock settings open       # show the settings panel (needs a window)
-./scripts/bloodplayer ctl /tmp/bp.sock loop on
-./scripts/bloodplayer ctl /tmp/bp.sock repeat all       # off|one|all|toggle (loop = repeat-one)
-./scripts/bloodplayer ctl /tmp/bp.sock shuffle on       # random next at EOF
-./scripts/bloodplayer ctl /tmp/bp.sock chapter next     # n|next|prev (state chapters.items)
-./scripts/bloodplayer ctl /tmp/bp.sock sub_scale 1.4    # subtitle size 0.5..2.5
-./scripts/bloodplayer ctl /tmp/bp.sock sub_pos 30       # raise subtitles 0..100
-./scripts/bloodplayer ctl /tmp/bp.sock zoom fill        # fit|fill|actual
-./scripts/bloodplayer ctl /tmp/bp.sock scaler cubic     # bilinear|cubic|toggle (Blood GLSL, dmabuf)
-./scripts/bloodplayer ctl /tmp/bp.sock audio_lang jpn   # any|<code>|next|prev (saved; selects matching track)
-./scripts/bloodplayer ctl /tmp/bp.sock sub_lang eng     # auto|off|any|<code>|next|prev (saved; reloads subs)
-./scripts/bloodplayer ctl /tmp/bp.sock resize 640x360
-./scripts/bloodplayer ctl /tmp/bp.sock frame /abs/shot.png
-./scripts/bloodplayer ctl /tmp/bp.sock quit
+./scripts/plasma vrun play clip.mp4 --paused --socket /tmp/bp.sock --events &
+./scripts/plasma ctl /tmp/bp.sock state
+./scripts/plasma ctl /tmp/bp.sock seek 1.5s          # or f30, 50%, +2s, -10f, start, end
+./scripts/plasma ctl /tmp/bp.sock step 2             # pauses; next/back also pause
+./scripts/plasma ctl /tmp/bp.sock speed 2              # pitch-preserving WSOLA by default
+./scripts/plasma ctl /tmp/bp.sock pitch off            # on|off|toggle: legacy resample pitch-shift
+./scripts/plasma ctl /tmp/bp.sock volume 0.5          # 0..2, live + saved (>0 unmutes, >1 boosts)
+./scripts/plasma ctl /tmp/bp.sock mute on              # main-bar mute state, saved to config
+./scripts/plasma ctl /tmp/bp.sock audio_track next     # n|next|prev, live track switch
+./scripts/plasma ctl /tmp/bp.sock sub embedded 0       # or on|off|next|/path/file.srt
+./scripts/plasma ctl /tmp/bp.sock queue next.mp4       # append playlist entry (or playlist add)
+./scripts/plasma ctl /tmp/bp.sock track next           # n|next|prev; next/prev alone step frames
+./scripts/plasma ctl /tmp/bp.sock playlist             # current playlist state (count/index/items)
+./scripts/plasma ctl /tmp/bp.sock ui_scale 0.8        # UI size 0.5..1.5 (0.7 default = 70%)
+./scripts/plasma ctl /tmp/bp.sock auto_hide 3000      # controls auto-hide delay in ms
+./scripts/plasma ctl /tmp/bp.sock audio off           # mute/disable audio (on|off|toggle)
+./scripts/plasma ctl /tmp/bp.sock settings open       # show the settings panel (needs a window)
+./scripts/plasma ctl /tmp/bp.sock loop on
+./scripts/plasma ctl /tmp/bp.sock repeat all       # off|one|all|toggle (loop = repeat-one)
+./scripts/plasma ctl /tmp/bp.sock shuffle on       # random next at EOF
+./scripts/plasma ctl /tmp/bp.sock chapter next     # n|next|prev (state chapters.items)
+./scripts/plasma ctl /tmp/bp.sock sub_scale 1.4    # subtitle size 0.5..2.5
+./scripts/plasma ctl /tmp/bp.sock sub_pos 30       # raise subtitles 0..100
+./scripts/plasma ctl /tmp/bp.sock zoom fill        # fit|fill|actual
+./scripts/plasma ctl /tmp/bp.sock scaler cubic     # bilinear|cubic|toggle (Blood GLSL, dmabuf)
+./scripts/plasma ctl /tmp/bp.sock audio_lang jpn   # any|<code>|next|prev (saved; selects matching track)
+./scripts/plasma ctl /tmp/bp.sock sub_lang eng     # auto|off|any|<code>|next|prev (saved; reloads subs)
+./scripts/plasma ctl /tmp/bp.sock resize 640x360
+./scripts/plasma ctl /tmp/bp.sock frame /abs/shot.png
+./scripts/plasma ctl /tmp/bp.sock quit
 ```
 
 - The `ready` line reports `socket`; clients can also pass `--socket PATH`.  Remember `ctl`
@@ -116,10 +116,10 @@ every function using FFI/stdio/env, `mut s` at call sites for mutable args, `?`/
   controls visible and play on the audio clock (~30 fps timeline repaint; wall clock if audio
   output is off). `step` seeks ±1 s for audio-only. Embedded cover art is ignored for
   video-stream selection (decoded into the audio backdrop).
-- Two flavours: core `target/bloodplayer` uses the bundled minimal static FFmpeg (best TTFF);
-  full `target/bloodplayer-full` (`build-full`) links system FFmpeg libs and inherits all its
+- Two flavours: core `target/plasma` uses the bundled minimal static FFmpeg (best TTFF);
+  full `target/plasma-full` (`build-full`) links system FFmpeg libs and inherits all its
   demuxers/decoders/protocols (AVI/FLV/WMV, MP3/FLAC/WAV/OGG, …). `run-full`/`vrun-full` or
-  `BLOODPLAYER_FLAVOR=full` select it; `tests/smoke.sh` builds/tests full when system FFmpeg
+  `PLASMA_FLAVOR=full` select it; `tests/smoke.sh` builds/tests full when system FFmpeg
   dev files exist. `build-full` stages a throwaway copy in `target/sysws` because the package
   manifest hard-codes the vendored FFmpeg include path.
   Playlist entries auto-advance at EOF (emit `track` events; `--loop` loops the current entry);
@@ -196,7 +196,7 @@ every function using FFI/stdio/env, `mut s` at call sites for mutable args, `?`/
   (`ui_scale`, `volume`, `auto_hide_ms`, `audio`, `config`, `saved`).
 - Audio (`bp_audio.c`): AAC, MP3, Opus, Vorbis, FLAC, ALAC, AC-3/E-AC-3, DTS and PCM are decoded
   in a dedicated worker thread and streamed through PipeWire/PulseAudio (`libpulse-simple.so.0`
-  dlopen'ed) to the default sink (override with `BLOODPLAYER_AUDIO_SINK`).  It starts with
+  dlopen'ed) to the default sink (override with `PLASMA_AUDIO_SINK`).  It starts with
   playback (not while paused or for `--once`/`probe`/`frame`/`bench`), stops/restarts on
   pause/seek/scrub/speed/loop, and the audible audio clock schedules video frames so A/V stays
   in sync (verified 0 dropped frames at 4x on the 480 Hz virtual output with audio).  Speed
@@ -213,8 +213,8 @@ every function using FFI/stdio/env, `mut s` at call sites for mutable args, `?`/
   open, video continues silently and `state.audio.error` holds the reason; `state.audio`
   reports `active`, `volume`, `muted`, `position_ms`, `error`.
 - Settings/config (`src/config.blood`): `ui_scale`, `volume`, `muted`, `audio`, `auto_hide_ms`
-  live in `--config` / `$BLOODPLAYER_CONFIG` / `$XDG_CONFIG_HOME/bloodplayer/config` /
-  `~/.config/bloodplayer/config` as `key=value` lines; defaults `ui_scale=0.70`,
+  live in `--config` / `$PLASMA_CONFIG` / `$XDG_CONFIG_HOME/plasma/config` /
+  `~/.config/plasma/config` as `key=value` lines; defaults `ui_scale=0.70`,
   `volume=1.00`, `auto_hide_ms=2500`, `audio=1`, `muted=0`.  Precedence: defaults < config <
   CLI (`--volume`, `--no-audio`).  Changes from the panel, the main-bar volume/mute controls,
   or `ctl ui_scale/volume/mute/auto_hide/audio` write the whole file (creating parent dirs) and
@@ -223,18 +223,18 @@ every function using FFI/stdio/env, `mut s` at call sites for mutable args, `?`/
 ## Testing windows off-screen
 
 `scripts/vdisplay.sh` creates Hyprland headless output `BP-VIRTUAL` (2560x1600@60 by default;
-set `BLOODPLAYER_VMODE=2560x1600@480` for high-refresh tests), binds
+set `PLASMA_VMODE=2560x1600@480` for high-refresh tests), binds
 workspace `bp-agent` to it, and installs a runtime window rule
-(`class ^bloodplayer$ -> bp-agent silent, no_focus, no_anim, float`) stored in Hyprland Lua
+(`class ^plasma$ -> bp-agent silent, no_focus, no_anim, float`) stored in Hyprland Lua
 globals `_G.__bp_rule` / `_G.__bp_ws`.  `start` also makes `bp-agent` the active workspace on
 `BP-VIRTUAL` only, so `wp_presentation` feedback and `grim -o BP-VIRTUAL` work without touching
 the user's active workspace.  `stop` disables the rules and removes the output once no
-`bloodplayer` client remains.  `scripts/bloodplayer vrun` and `bench` wrap themselves in
+`plasma` client remains.  `scripts/plasma vrun` and `bench` wrap themselves in
 `vdisplay.sh run --` when `hyprctl` works.
 
 ## TTFF
 
-Measure with `./scripts/bloodplayer bench FILE --repeat N --warm N [--threads MODE]`.
+Measure with `./scripts/plasma bench FILE --repeat N --warm N [--threads MODE]`.
 Default `--threads auto` is hybrid: prefetch decodes frame 0 single-threaded (TTFF unchanged),
 then `media_playback` + the first `media_next` reopen the decoder with frame threads positioned
 after the displayed frame; `session.blood` handles the `just_switched` flag by presenting that
@@ -245,7 +245,7 @@ active on a null sink.  `media_prepare_playback` moves the one-time thread switc
 start/scheduling so audio never runs ahead and forces startup drops.  With audio, video is
 audio-clocked: after each present the next wait is recomputed from the audible position minus
 lead, subtracting present time.  When touching timing or decode paths, re-run that check
-off-screen with `BLOODPLAYER_VMODE=2560x1600@480`; never open windows on the physical display.
+off-screen with `PLASMA_VMODE=2560x1600@480`; never open windows on the physical display.
 Anton glyph masks are static data (no font engine), the config read is a tiny optional file
 and the fluid's rest pose is drawn in software on the first frame (~60k field ops), so
 `play --once` TTFF is essentially unchanged (~17.0 ms commit on clip1080, ~8.8 ms on clip,
@@ -264,12 +264,12 @@ output, single keyframe seek.  When adding work to the startup path, keep it out
 - `std.os.args()` excludes argv[0]: `args[0]` is the subcommand.
 - Blood resolves `c_flags` paths relative to `src/` (package dir); `libs` accepts names only;
   `ld_flags` are appended after libs, so static FFmpeg is linked through the generated
-  `target/bp-cc` wrapper (`scripts/bloodplayer` creates it).
-- `src/vendor/ffmpeg-min/` is generated and gitignored; `scripts/bloodplayer build` rebuilds
+  `target/bp-cc` wrapper (`scripts/plasma` creates it).
+- `src/vendor/ffmpeg-min/` is generated and gitignored; `scripts/plasma build` rebuilds
   it via `scripts/setup-ffmpeg.sh` if any `features` marker (`audio`, `net`, `subs`) is missing
   (needs libva + dav1d + zlib + OpenSSL dev packages, nasm for x86 asm).
 - `bp_ui.c` is unit-tested by `tests/ui_test.c` (run from `tests/smoke.sh`); keep
   `bp_ui_layout`/`bp_ui_hit` in sync with `bp_ui_draw`.
 - Native host files are compiled with `-std=c23 -Wall -Wextra -Werror`; avoid unused functions.
 - All window tests must leave `hyprctl monitors` with only the user's physical outputs and
-  `hyprctl clients` with no `bloodplayer` windows.
+  `hyprctl clients` with no `plasma` windows.

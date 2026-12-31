@@ -1,4 +1,4 @@
-// Shared internals for the bloodplayer Linux host (Wayland + FFmpeg).
+// Shared internals for the plasma Linux host (Wayland + FFmpeg).
 #ifndef BP_INTERNAL_H
 #define BP_INTERNAL_H
 
@@ -17,7 +17,7 @@
 
 #define BP_EXPORT __attribute__((visibility("default")))
 
-// Error text for the most recent failed host call, read by bloodplayer_last_error.
+// Error text for the most recent failed host call, read by plasma_last_error.
 void bp_set_error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void bp_clear_error(void);
 
@@ -72,7 +72,7 @@ AVFrame *bp_media_current_frame(uint64_t handle);
 // Path of an open media handle (for the audio worker's own demuxer), or NULL.
 const char *bp_media_path(uint64_t handle);
 
-// Audio output (bp_audio.c). The exported bloodplayer_audio_* entry points live there; this
+// Audio output (bp_audio.c). The exported plasma_audio_* entry points live there; this
 // internal hook lets media_close stop an active stream before freeing its slot.
 void bp_audio_stop_for_media(uint64_t handle);
 // Resolve the FFmpeg stream index of the nth audio track (0-based), or -1.

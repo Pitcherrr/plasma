@@ -1,5 +1,5 @@
 /// Unit tests for pure helpers: time/size parsing, JSON strings, formatting, CLI options.
-namespace bloodplayer
+namespace plasma
 
 test "parse_time_ns accepts seconds, milliseconds, frames, percent and relative forms" {
     assert parse_time_ns("1.5", 30, 1, 3_000_000_000, 0) == .Some(1_500_000_000i64)

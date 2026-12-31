@@ -1,6 +1,6 @@
 /// Time-to-first-frame benchmark harness: warm in-process runs with stage breakdown and
 /// cold spawned runs that include loader/process startup and compositor presentation.
-namespace bloodplayer
+namespace plasma
 
 @derive(Copy)
 struct BenchRow {
@@ -183,7 +183,7 @@ fn bench_warm_once(path: str, flags: u64, o: BenchOptions) -> (bool, str, BenchR
     if token == 0 { return (false, "open failed: ${host_error()}", empty) }
     let prefetch_at = Host.now_ns()
     let w0 = Host.now_ns()
-    if Host.window_open("bloodplayer bench", w, h, if o.has_size { 0 } else { 2 }) != 0 {
+    if Host.window_open("plasma bench", w, h, if o.has_size { 0 } else { 2 }) != 0 {
         let err = host_error()
         let th = Host.media_join(token)
         if th != 0 { let _ = Host.media_close(th) }
@@ -319,7 +319,7 @@ fn rows_summary_json(rows: Vec<BenchRow>) -> str {
 }
 
 pub fn run_bench(args: Vec<str>) -> u8 needs { Host, std.sys.Stdio, std.sys.Process } {
-    if args.len() < 2 { return fail_json("usage: bloodplayer bench <path> [--repeat N] [--warm N] [--size WxH] [--threads MODE] [--slow-open]") }
+    if args.len() < 2 { return fail_json("usage: plasma bench <path> [--repeat N] [--warm N] [--size WxH] [--threads MODE] [--slow-open]") }
     let parsed = parse_bench_options(args)
     if !parsed.ok { return fail_json("${parsed.error}") }
     let o = parsed.o

@@ -286,7 +286,7 @@ static int decode_raw(BpMedia *m, int64_t *pts_ns, uint64_t *decode_us) {
           return -1;
         }
         uint64_t hw_us = (bp_mono_ns() - tt) / 1000;
-        if (getenv("BLOODPLAYER_HW_DEBUG")) {
+        if (getenv("PLASMA_HW_DEBUG")) {
           fprintf(stderr, "hw frame %dx%d fmt=%d transfer_us=%llu pool=%d\n", m->decoded->width,
                   m->decoded->height, m->decoded->format, (unsigned long long)hw_us, dst != NULL);
         }
@@ -629,7 +629,7 @@ static int detect_display_hw(char *vaapi_node, size_t cap) {
 
 static AVBufferRef *create_vaapi_device(const char *prefer, const char **used_path) {
   static __thread char chosen_path[64];
-  const char *explicit_path = getenv("BLOODPLAYER_VAAPI_DEVICE");
+  const char *explicit_path = getenv("PLASMA_VAAPI_DEVICE");
   if (explicit_path && explicit_path[0]) {
     AVBufferRef *ref = NULL;
     if (av_hwdevice_ctx_create(&ref, AV_HWDEVICE_TYPE_VAAPI, explicit_path, NULL, 0) == 0) {
@@ -742,7 +742,7 @@ static int try_open_vaapi(BpMedia *m, const AVCodec *codec, AVStream *st, uint64
 }
 
 static int try_open_cuda(BpMedia *m, const AVCodec *codec, AVStream *st) {
-  const char *devspec = getenv("BLOODPLAYER_CUDA_DEVICE");
+  const char *devspec = getenv("PLASMA_CUDA_DEVICE");
   AVBufferRef *dev = NULL;
   AVDictionary *opts = NULL;
   // Share CUDA's primary context so the GPU presenter's CUDA-GL interop can copy NVDEC
@@ -799,7 +799,7 @@ static int open_codec(BpMedia *m, AVStream *st, uint64_t flags) {
     } else if (hw_mode == BP_HW_NVDEC) {
       preferred = 2;
     } else {
-      const char *envb = getenv("BLOODPLAYER_HW_BACKEND");
+      const char *envb = getenv("PLASMA_HW_BACKEND");
       if (envb && *envb) {
         if (strcmp(envb, "vaapi") == 0) preferred = 1;
         else if (strcmp(envb, "nvdec") == 0 || strcmp(envb, "cuda") == 0) preferred = 2;
@@ -886,7 +886,7 @@ static int fallback_to_software(BpMedia *m) {
 }
 
 static int env_frame_threads(void) {
-  const char *s = getenv("BLOODPLAYER_FRAME_THREADS");
+  const char *s = getenv("PLASMA_FRAME_THREADS");
   if (s && *s) {
     int n = atoi(s);
     if (n > 0 && n <= 64) return n;
@@ -1132,32 +1132,32 @@ static uint64_t bp_media_track_language(uint64_t handle, int subtitle, uint64_t 
   return (uint64_t)len;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_audio_language(uint64_t handle, uint64_t ordinal,
+BP_EXPORT uint64_t plasma_media_audio_language(uint64_t handle, uint64_t ordinal,
                                                     uint8_t *out, uint64_t cap) {
   return bp_media_track_language(handle, 0, ordinal, out, cap);
 }
 
-BP_EXPORT uint64_t bloodplayer_media_sub_language(uint64_t handle, uint64_t ordinal,
+BP_EXPORT uint64_t plasma_media_sub_language(uint64_t handle, uint64_t ordinal,
                                                   uint8_t *out, uint64_t cap) {
   return bp_media_track_language(handle, 1, ordinal, out, cap);
 }
 
-BP_EXPORT uint64_t bloodplayer_media_audio_tracks(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_audio_tracks(uint64_t handle) {
   BpMedia *m = lookup(handle);
   return m ? (uint64_t)m->audio_count : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_sub_tracks(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_sub_tracks(uint64_t handle) {
   BpMedia *m = lookup(handle);
   return m ? (uint64_t)m->sub_count : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_audio_label(uint64_t handle, uint64_t ordinal,
+BP_EXPORT uint64_t plasma_media_audio_label(uint64_t handle, uint64_t ordinal,
                                                  uint8_t *out, uint64_t cap) {
   return (uint64_t)bp_media_track_label(handle, 0, ordinal, out, cap);
 }
 
-BP_EXPORT uint64_t bloodplayer_media_sub_label(uint64_t handle, uint64_t ordinal, uint8_t *out,
+BP_EXPORT uint64_t plasma_media_sub_label(uint64_t handle, uint64_t ordinal, uint8_t *out,
                                                uint64_t cap) {
   return (uint64_t)bp_media_track_label(handle, 1, ordinal, out, cap);
 }
@@ -1222,7 +1222,7 @@ static int decode_attached_art(BpMedia *m, AVFormatContext *fmt) {
 
 static int media_open_impl(BpMedia *m, const char *path, uint64_t flags) {
   uint64_t t0 = bp_mono_ns();
-  if (getenv("BLOODPLAYER_FULL_INFO")) flags |= BP_OPEN_FULL_INFO;
+  if (getenv("PLASMA_FULL_INFO")) flags |= BP_OPEN_FULL_INFO;
   AVFormatContext *fmt = avformat_alloc_context();
   if (!fmt) {
     media_error(m, "out of memory");
@@ -1453,7 +1453,7 @@ static void *prefetch_thread(void *arg) {
 
 // --- exported FFI: probe / open / prefetch --------------------------------------------
 
-BP_EXPORT uint64_t bloodplayer_media_probe(const uint8_t *path, uint64_t path_len,
+BP_EXPORT uint64_t plasma_media_probe(const uint8_t *path, uint64_t path_len,
                                            uint64_t flags, uint64_t *out) {
   bp_clear_error();
   char *p = bp_strdup_slice(path, path_len, "path");
@@ -1493,7 +1493,7 @@ BP_EXPORT uint64_t bloodplayer_media_probe(const uint8_t *path, uint64_t path_le
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_prefetch(const uint8_t *path, uint64_t path_len,
+BP_EXPORT uint64_t plasma_media_prefetch(const uint8_t *path, uint64_t path_len,
                                               uint64_t flags, int64_t start_ns) {
   bp_clear_error();
   char *p = bp_strdup_slice(path, path_len, "path");
@@ -1525,7 +1525,7 @@ BP_EXPORT uint64_t bloodplayer_media_prefetch(const uint8_t *path, uint64_t path
   return m->id;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_join(uint64_t token) {
+BP_EXPORT uint64_t plasma_media_join(uint64_t token) {
   BpMedia *m = NULL;
   for (int i = 0; i < BP_MAX_MEDIA; i++) {
     if (g_slots[i].used && g_slots[i].id == token && g_slots[i].opening) {
@@ -1547,7 +1547,7 @@ BP_EXPORT uint64_t bloodplayer_media_join(uint64_t token) {
   return m->id;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_open(const uint8_t *path, uint64_t path_len,
+BP_EXPORT uint64_t plasma_media_open(const uint8_t *path, uint64_t path_len,
                                           uint64_t flags) {
   bp_clear_error();
   char *p = bp_strdup_slice(path, path_len, "path");
@@ -1576,14 +1576,14 @@ BP_EXPORT uint64_t bloodplayer_media_open(const uint8_t *path, uint64_t path_len
   return m->id;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_close(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_close(uint64_t handle) {
   BpMedia *m = lookup(handle);
   if (!m) return 0;
   media_free(m);
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_info(uint64_t handle, uint64_t *out) {
+BP_EXPORT uint64_t plasma_media_info(uint64_t handle, uint64_t *out) {
   BpMedia *m = lookup(handle);
   if (!m) {
     bp_set_error("invalid media handle");
@@ -1608,7 +1608,7 @@ BP_EXPORT uint64_t bloodplayer_media_info(uint64_t handle, uint64_t *out) {
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_next(uint64_t handle, uint64_t *out) {
+BP_EXPORT uint64_t plasma_media_next(uint64_t handle, uint64_t *out) {
   BpMedia *m = lookup(handle);
   if (!m) {
     bp_set_error("invalid media handle");
@@ -1626,7 +1626,7 @@ BP_EXPORT uint64_t bloodplayer_media_next(uint64_t handle, uint64_t *out) {
   return r == 1 ? 1 : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_seek(uint64_t handle, int64_t t_ns, uint64_t *out) {
+BP_EXPORT uint64_t plasma_media_seek(uint64_t handle, int64_t t_ns, uint64_t *out) {
   BpMedia *m = lookup(handle);
   if (!m) {
     bp_set_error("invalid media handle");
@@ -1643,7 +1643,7 @@ BP_EXPORT uint64_t bloodplayer_media_seek(uint64_t handle, int64_t t_ns, uint64_
   return r < 0 ? 2 : (r == 1 ? 1 : 0);
 }
 
-BP_EXPORT uint64_t bloodplayer_media_pts(uint64_t handle, uint64_t *out) {
+BP_EXPORT uint64_t plasma_media_pts(uint64_t handle, uint64_t *out) {
   BpMedia *m = lookup(handle);
   if (!m) {
     bp_set_error("invalid media handle");
@@ -1659,7 +1659,7 @@ BP_EXPORT uint64_t bloodplayer_media_pts(uint64_t handle, uint64_t *out) {
 
 // --- PNG dump -------------------------------------------------------------------------
 
-BP_EXPORT uint64_t bloodplayer_media_save_png(uint64_t handle, const uint8_t *path,
+BP_EXPORT uint64_t plasma_media_save_png(uint64_t handle, const uint8_t *path,
                                               uint64_t path_len) {
   bp_clear_error();
   BpMedia *m = lookup(handle);
@@ -1868,7 +1868,7 @@ int bp_media_render_current(uint64_t handle, uint8_t *dst, int dst_stride, int w
 
 // --- names for state output -----------------------------------------------------------
 
-BP_EXPORT uint64_t bloodplayer_codec_name(uint64_t codec_id, uint8_t *out, uint64_t cap) {
+BP_EXPORT uint64_t plasma_codec_name(uint64_t codec_id, uint8_t *out, uint64_t cap) {
   const char *name = avcodec_get_name((enum AVCodecID)codec_id);
   if (!name) name = "unknown";
   size_t len = strlen(name);
@@ -1877,7 +1877,7 @@ BP_EXPORT uint64_t bloodplayer_codec_name(uint64_t codec_id, uint8_t *out, uint6
   return (uint64_t)len;
 }
 
-BP_EXPORT uint64_t bloodplayer_pix_fmt_name(uint64_t fmt_plus1, uint8_t *out, uint64_t cap) {
+BP_EXPORT uint64_t plasma_pix_fmt_name(uint64_t fmt_plus1, uint8_t *out, uint64_t cap) {
   const char *name = "none";
   if (fmt_plus1 > 0) {
     const char *n = av_get_pix_fmt_name((enum AVPixelFormat)(fmt_plus1 - 1));
@@ -1889,12 +1889,12 @@ BP_EXPORT uint64_t bloodplayer_pix_fmt_name(uint64_t fmt_plus1, uint8_t *out, ui
   return (uint64_t)len;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_hw(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_hw(uint64_t handle) {
   BpMedia *m = lookup(handle);
   return (m && m->hw_active) ? 1 : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_playback(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_playback(uint64_t handle) {
   BpMedia *m = lookup(handle);
   if (m) m->want_switch = 1;
   return 0;
@@ -1902,7 +1902,7 @@ BP_EXPORT uint64_t bloodplayer_media_playback(uint64_t handle) {
 
 // Do the one-time auto/hybrid single-thread -> frame-thread decoder switch now, before the
 // playback clock (and audio) starts, so the switch latency does not make video lag audio.
-BP_EXPORT uint64_t bloodplayer_media_prepare_playback(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_prepare_playback(uint64_t handle) {
   BpMedia *m = lookup(handle);
   if (!m) return 0;
   m->want_switch = 1;
@@ -1910,7 +1910,7 @@ BP_EXPORT uint64_t bloodplayer_media_prepare_playback(uint64_t handle) {
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_take_switched(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_take_switched(uint64_t handle) {
   BpMedia *m = lookup(handle);
   if (!m) return 0;
   uint64_t v = m->just_switched ? 1 : 0;
@@ -1923,12 +1923,12 @@ AVFrame *bp_media_current_frame(uint64_t handle) {
   return (m && m->has_frame) ? m->cur : NULL;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_chapters(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_chapters(uint64_t handle) {
   BpMedia *m = lookup(handle);
   return m ? (uint64_t)m->chapter_count : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_chapter_info(uint64_t handle, uint64_t idx,
+BP_EXPORT uint64_t plasma_media_chapter_info(uint64_t handle, uint64_t idx,
                                                   uint64_t *out) {
   BpMedia *m = lookup(handle);
   if (!m || idx >= (uint64_t)m->chapter_count || !out) return 1;
@@ -1937,7 +1937,7 @@ BP_EXPORT uint64_t bloodplayer_media_chapter_info(uint64_t handle, uint64_t idx,
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_chapter_title(uint64_t handle, uint64_t idx,
+BP_EXPORT uint64_t plasma_media_chapter_title(uint64_t handle, uint64_t idx,
                                                    uint8_t *out, uint64_t cap) {
   BpMedia *m = lookup(handle);
   if (!m || idx >= (uint64_t)m->chapter_count) return 0;
@@ -1947,7 +1947,7 @@ BP_EXPORT uint64_t bloodplayer_media_chapter_title(uint64_t handle, uint64_t idx
   return (uint64_t)len;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_recoveries(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_recoveries(uint64_t handle) {
   BpMedia *m = lookup(handle);
   return m ? (uint64_t)m->recoveries : 0;
 }
@@ -1957,7 +1957,7 @@ const char *bp_media_path(uint64_t handle) {
   return m ? m->path : NULL;
 }
 
-BP_EXPORT uint64_t bloodplayer_media_hw_backend(uint64_t handle) {
+BP_EXPORT uint64_t plasma_media_hw_backend(uint64_t handle) {
   BpMedia *m = lookup(handle);
   return (m && m->hw_active) ? (uint64_t)m->hw_backend : 0;
 }

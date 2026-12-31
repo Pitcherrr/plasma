@@ -1,7 +1,7 @@
 # Time to first frame (TTFF)
 
-The default `target/bloodplayer` keeps the bundled minimal static FFmpeg and its low TTFF.
-The optional `target/bloodplayer-full` build links the system FFmpeg libraries (like a distro
+The default `target/plasma` keeps the bundled minimal static FFmpeg and its low TTFF.
+The optional `target/plasma-full` build links the system FFmpeg libraries (like a distro
 VLC package) for broad format coverage and pays that shared-library loader cost instead.
 
 TTFF is measured three ways and all three are reported in JSON:
@@ -221,11 +221,11 @@ remain ~17.0 ms commit on `clip1080.mp4` and ~8.8 ms on `clip.mp4` (virtual 60 H
 
 ```sh
 scripts/make-bench-media.sh
-scripts/bloodplayer bench target/media/clip.mp4 --repeat 5 --warm 3
-scripts/bloodplayer bench target/media/clip1080.mp4 --repeat 5 --warm 0
-scripts/bloodplayer bench target/media/clip4k.mp4 --repeat 5 --warm 0
+scripts/plasma bench target/media/clip.mp4 --repeat 5 --warm 3
+scripts/plasma bench target/media/clip1080.mp4 --repeat 5 --warm 0
+scripts/plasma bench target/media/clip4k.mp4 --repeat 5 --warm 0
 for m in single slice frame auto; do
-  scripts/bloodplayer bench target/media/clip4k.mp4 --threads $m --repeat 3 --warm 0
+  scripts/plasma bench target/media/clip4k.mp4 --threads $m --repeat 3 --warm 0
 done
-/usr/bin/time -f '%e s' ./target/bloodplayer version >/dev/null
+/usr/bin/time -f '%e s' ./target/plasma version >/dev/null
 ```

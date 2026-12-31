@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the minimal static FFmpeg used by bloodplayer (only the containers/decoders/protocols we
+# Build the minimal static FFmpeg used by plasma (only the containers/decoders/protocols we
 # use: video + audio + subtitle decode, HTTP(S)/HLS network input, no system FFmpeg shared-
 # library closure) and copy its headers + archives into src/vendor/.
 #
@@ -39,7 +39,7 @@ if [[ $FORCE == 0 && -s "$PREFIX/lib/libavformat.a" && -s "$PREFIX/lib/libavcode
   exit 0
 fi
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/bloodplayer-ffmpeg.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/plasma-ffmpeg.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 ARCHIVE="$TMP/ffmpeg-${VER}.tar.xz"
 echo "setup-ffmpeg: downloading ffmpeg-${VER}..." >&2
@@ -66,8 +66,8 @@ else
   echo "setup-ffmpeg: nasm not found, building without x86 assembly (install nasm and rerun with --force for faster decode)" >&2
 fi
 
-# Only the containers, decoders, parsers and tools bloodplayer uses. PNG encoding powers
-# `bloodplayer frame`/`ctl frame`; swscale scales straight into the Wayland shm buffer.
+# Only the containers, decoders, parsers and tools plasma uses. PNG encoding powers
+# `plasma frame`/`ctl frame`; swscale scales straight into the Wayland shm buffer.
 # Subtitles + HTTP(S)/HLS are enabled for sidecar/embedded subs and network URLs.
 # NVDEC/CUDA needs only the small ffnvcodec headers (FFmpeg loads libcuda/libnvcuvid
 # dynamically). Prefer a system ffnvcodec, otherwise stage the Arch ffnvcodec-headers package

@@ -212,7 +212,7 @@ static int audio_emit(BpAudio *a, void *pa, const uint8_t *buf, int frames, int 
     *frames_written += n;
     int lerr = 0;
     uint64_t latency_us = g_pulse.get_latency(pa, &lerr);
-    if (getenv("BLOODPLAYER_AUDIO_DEBUG"))
+    if (getenv("PLASMA_AUDIO_DEBUG"))
       fprintf(stderr, "audio: write frames=%lld latency_us=%llu lerr=%d\n",
               (long long)*frames_written, (unsigned long long)latency_us, lerr);
     if (lerr != 0) latency_us = 0;
@@ -535,9 +535,9 @@ static void *audio_worker(void *arg) {
       attr.minreq = (uint32_t)(bps * 0.02);
       attr.fragsize = (uint32_t)-1;
       int perr = 0;
-      const char *sink = getenv("BLOODPLAYER_AUDIO_SINK");
+      const char *sink = getenv("PLASMA_AUDIO_SINK");
       if (sink && !sink[0]) sink = NULL;
-      pa = g_pulse.open_stream(NULL, "bloodplayer", 1 /* PA_STREAM_PLAYBACK */, sink,
+      pa = g_pulse.open_stream(NULL, "plasma", 1 /* PA_STREAM_PLAYBACK */, sink,
                                "playback", &ss, NULL, &attr, &perr);
       if (!pa) {
         audio_fail(a, "PulseAudio connect failed (%d)", perr);
@@ -795,14 +795,14 @@ static uint64_t audio_start_common(uint64_t handle, int track_ordinal, int64_t s
   return 1;
 }
 
-BP_EXPORT uint64_t bloodplayer_audio_start(uint64_t handle, int64_t start_ns,
+BP_EXPORT uint64_t plasma_audio_start(uint64_t handle, int64_t start_ns,
                                            uint64_t speed_milli, uint64_t volume_milli) {
   return audio_start_common(handle, -1, start_ns, speed_milli, volume_milli, 1);
 }
 
 // Track-selecting + pitch-preserving variant: `track_ordinal` is the 0-based audio track
 // (use a huge value / UINT64_MAX for best); preserve_pitch=1 uses WSOLA time-stretch.
-BP_EXPORT uint64_t bloodplayer_audio_start_ex(uint64_t handle, uint64_t track_ordinal,
+BP_EXPORT uint64_t plasma_audio_start_ex(uint64_t handle, uint64_t track_ordinal,
                                               int64_t start_ns, uint64_t speed_milli,
                                               uint64_t volume_milli, uint64_t preserve_pitch) {
   int ord = track_ordinal > 1000000u ? -1 : (int)track_ordinal;
@@ -810,7 +810,7 @@ BP_EXPORT uint64_t bloodplayer_audio_start_ex(uint64_t handle, uint64_t track_or
                             preserve_pitch != 0);
 }
 
-BP_EXPORT uint64_t bloodplayer_audio_stop(uint64_t handle) {
+BP_EXPORT uint64_t plasma_audio_stop(uint64_t handle) {
   pthread_mutex_lock(&g_audio.mu);
   int match = (handle == 0) || (g_audio.handle == handle && g_audio.phase != BP_AUDIO_IDLE);
   pthread_mutex_unlock(&g_audio.mu);
@@ -818,7 +818,7 @@ BP_EXPORT uint64_t bloodplayer_audio_stop(uint64_t handle) {
   return 0;
 }
 
-BP_EXPORT int64_t bloodplayer_audio_position_ns(uint64_t handle) {
+BP_EXPORT int64_t plasma_audio_position_ns(uint64_t handle) {
   uint64_t now = bp_mono_ns();
   pthread_mutex_lock(&g_audio.mu);
   int64_t pos = -1;
@@ -827,7 +827,7 @@ BP_EXPORT int64_t bloodplayer_audio_position_ns(uint64_t handle) {
   return pos;
 }
 
-BP_EXPORT uint64_t bloodplayer_audio_active(uint64_t handle) {
+BP_EXPORT uint64_t plasma_audio_active(uint64_t handle) {
   pthread_mutex_lock(&g_audio.mu);
   uint64_t active =
       (g_audio.handle == handle &&
@@ -838,7 +838,7 @@ BP_EXPORT uint64_t bloodplayer_audio_active(uint64_t handle) {
   return active;
 }
 
-BP_EXPORT uint64_t bloodplayer_audio_set_volume(uint64_t handle, uint64_t volume_milli) {
+BP_EXPORT uint64_t plasma_audio_set_volume(uint64_t handle, uint64_t volume_milli) {
   if (volume_milli > 2000) volume_milli = 2000;
   pthread_mutex_lock(&g_audio.mu);
   if (g_audio.handle == handle || g_audio.handle == 0)
@@ -848,5 +848,5 @@ BP_EXPORT uint64_t bloodplayer_audio_set_volume(uint64_t handle, uint64_t volume
 }
 
 void bp_audio_stop_for_media(uint64_t handle) {
-  if (handle) (void)bloodplayer_audio_stop(handle);
+  if (handle) (void)plasma_audio_stop(handle);
 }

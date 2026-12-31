@@ -1,6 +1,6 @@
 # Architecture
 
-bloodplayer is a small Blood program over a native Linux host.  Blood owns everything that is
+plasma is a small Blood program over a native Linux host.  Blood owns everything that is
 policy, protocol or state; C owns Wayland, pixels and FFmpeg.  The boundary is one `extern
 service Host` declared in `src/host.blood` and implemented by `src/linux/*.c` with plain
 `u64`/`i64` arguments and byte slices.  No pointers or structs cross the FFI.
@@ -96,7 +96,7 @@ When all buffers are busy the window pumps the display until one is released.
   pixel area.  `bp_present.c` clears only the letterbox bars, then calls
   `bp_window_draw_ui` to blend the control bar over the frame when visible, before commit —
   there is no intermediate RGB buffer copy.
-- `bloodplayer_media_save_png` converts the current `AVFrame` to RGBA and encodes it with the
+- `plasma_media_save_png` converts the current `AVFrame` to RGBA and encodes it with the
   bundled PNG encoder.
 
 Decode threading is selectable with `--threads`: `auto` (default), `single`, `slice`,
@@ -116,7 +116,7 @@ single-threaded; `frame` uses frame threads from frame 0; `slice` uses slice thr
 
 Hardware decode has two backends behind FFmpeg hwaccels:
 - **VAAPI** (`--hw vaapi`, AMD/Intel): `AV_HWDEVICE_TYPE_VAAPI` on a render node (preferring
-  the node matched to the connected display's card, or `BLOODPLAYER_VAAPI_DEVICE`).
+  the node matched to the connected display's card, or `PLASMA_VAAPI_DEVICE`).
 - **NVDEC via CUDA** (`--hw nvdec`/`cuda`, NVIDIA): FFmpeg's nvdec hwaccels plus
   `AV_HWDEVICE_TYPE_CUDA` (created with `primary_ctx=1` so the GPU presenter's CUDA-GL interop
   shares the same primary context). FFmpeg dlopens `libcuda.so.1`/`libnvcuvid.so.1` at runtime;
@@ -125,7 +125,7 @@ Hardware decode has two backends behind FFmpeg hwaccels:
 
 `--hw auto` reads `/sys/class/drm/card*-*/status` to find a connected display connector, maps
 its card driver (`nvidia` → NVDEC, `amdgpu`/`radeon`/`i915`/`xe` → VAAPI) and, for VAAPI,
-matches the card's device symlink to its `renderD*` node. `BLOODPLAYER_HW_BACKEND` overrides
+matches the card's device symlink to its `renderD*` node. `PLASMA_HW_BACKEND` overrides
 the choice. Both backends use `thread_count=1` for NVDEC and the hybrid thread logic for VAAPI.
 By default `decode_raw` downloads hardware frames to NV12 into the reusable `hw_pool` for the
 swscale/shm path; with `OPEN_ZEROCOPY` (set when `--present dmabuf` uses hardware) the raw
@@ -161,7 +161,7 @@ enabled (`--no-audio` disables it), `audio_start(handle, pos_ns, speed_milli, vo
    is used) using ABI-compatible structs, a 50 ms target buffer (`tlength`), 200 ms max, zero
    prebuffer, and streams 20 ms chunks with `pa_simple_write`, applying live `volume_milli`
    scaling.  `volume_milli` spans 0–2000: 1000 = unity, above 1000 boosts and clips to S16.
-   `BLOODPLAYER_AUDIO_SINK` selects a sink name; otherwise the Pulse default
+   `PLASMA_AUDIO_SINK` selects a sink name; otherwise the Pulse default
    (`PULSE_SERVER`/`PULSE_SINK`) applies.
 4. After each chunk it publishes the audible media position
    `origin + written_media - pa_simple_get_latency * speed`, clamped by the wall-time upper
@@ -189,13 +189,13 @@ before the media slot is freed; the audio thread holds its own copy of the path.
 
 ## Build flavours: bundled core + system-FFmpeg full
 
-Like VLC packaging on Linux, bloodplayer can either bundle its media stack or lean on the
+Like VLC packaging on Linux, plasma can either bundle its media stack or lean on the
 system FFmpeg:
 
-- **Core (`target/bloodplayer`, `scripts/bloodplayer build`)**: the vendored minimal static
+- **Core (`target/plasma`, `scripts/plasma build`)**: the vendored minimal static
   FFmpeg (`src/vendor/ffmpeg-min/`), linked through `target/bp-cc`; zero FFmpeg runtime
   dependency, smallest loader/TTFF, curated codec/demuxer/protocol subset.
-- **Full (`target/bloodplayer-full`, `build-full`/`run-full`/`BLOODPLAYER_FLAVOR=full`)**:
+- **Full (`target/plasma-full`, `build-full`/`run-full`/`PLASMA_FLAVOR=full`)**:
   the same Blood + C sources compiled against the system's shared FFmpeg libraries (using
   `pkg-config` headers, no `-Ivendor/ffmpeg-min/include`, no `bp-cc` static injection). It
   gets every demuxer, decoder, subtitle decoder and protocol the distro FFmpeg was built with
@@ -228,11 +228,11 @@ path and report the actual pixel format once the first frame is decoded.  AV1 al
 
 ## Subtitles, playlists, network and recovery
 
-- **Subtitles (`bp_subs.c`, `session.blood`, `bp_ui.c`).** `bloodplayer_subtitle_load_sidecar`
+- **Subtitles (`bp_subs.c`, `session.blood`, `bp_ui.c`).** `plasma_subtitle_load_sidecar`
   reads an SRT or WebVTT file (UTF-8 BOM tolerant, `HH:MM:SS,mmm`/`MM:SS.mmm` timestamps, cue
   identifiers, `-->` cue settings, multiline text) into sorted cue slots (`start_ns`, `end_ns`,
   cleaned UTF-8 text: `{...}` ASS overrides, `<...>` tags, common HTML entities and literal
-  `\N` converted to newlines).  `bloodplayer_subtitle_load_embedded` opens a second demuxer on
+  `\N` converted to newlines).  `plasma_subtitle_load_embedded` opens a second demuxer on
   the media path, picks the nth subtitle stream (ordinal list from the media handle), finds its
   FFmpeg subtitle decoder (`subrip`, `ass`, `ssa`, `webvtt`, `text`) and decodes packets with
   `avcodec_decode_subtitle2` into cues; MP4 `mov_text` is decoded directly from its big-endian
@@ -487,8 +487,8 @@ engine) in the blood-lang.org ink idiom, not just its palette (`#0a0a0c` ink, `#
 
 `src/config.blood` owns the `Settings` struct (`ui_scale`, `volume`, `muted`, `audio`,
 `auto_hide_ms`) and the tiny `key=value` config file.  Path resolution is `--config PATH`, then
-`$BLOODPLAYER_CONFIG`, then `$XDG_CONFIG_HOME/bloodplayer/config`, then
-`~/.config/bloodplayer/config`.  `load_settings` returns defaults for a missing/unreadable
+`$PLASMA_CONFIG`, then `$XDG_CONFIG_HOME/plasma/config`, then
+`~/.config/plasma/config`.  `load_settings` returns defaults for a missing/unreadable
 file; `parse_settings` ignores comments, unknown keys and invalid/out-of-range values (clamps
 `auto_hide_ms` to 0.5–10 s).  Precedence in `run_session` is built-in defaults < config <
 `--volume` / `--no-audio`; CLI overrides are session-only and do not rewrite the file.
@@ -518,7 +518,7 @@ render nodes, creates a GBM-backed EGL display + GLES3 context, exports a test G
 `eglExportDMABUFImageMESA`, and keeps the first render node whose exported fourcc/modifier the
 compositor advertises via `linux-dmabuf` (binding v3 for legacy format/modifier events; a
 non-INVALID modifier match is preferred, which selects the compositor's own GPU on hybrid
-machines; `BLOODPLAYER_GPU_DEVICE` overrides).
+machines; `PLASMA_GPU_DEVICE` overrides).
 
 Each present picks a free slot from a 4-deep ring. Each slot owns a GL_RGBA8 texture + FBO,
 an `EGLImage` wrapper (`EGL_GL_TEXTURE_2D_KHR`) and a dmabuf fd/stride/offset/fourcc/modifier
@@ -563,7 +563,7 @@ downloading VAAPI frames on demand in `media_save_png`.
 
 The system `libavformat`/`libavcodec` shared libraries pull in a 136-library dependency closure
 (curl, gnutls, bluray, cairo, OpenCL, x265, …).  The dynamic loader spent **~16.8 ms** before a
-hello-world binary linked against them reached `main` — more than the rest of bloodplayer's
+hello-world binary linked against them reached `main` — more than the rest of plasma's
 TTFF.  `scripts/setup-ffmpeg.sh` downloads FFmpeg 8.1.4, builds it with `--disable-everything`
 plus only our containers (mov/matroska/image pipes, hls, mpegts), video + audio +
 subtitle decoders/parsers, network protocols (`file,http,https,tcp,tls,udp` with OpenSSL),
@@ -583,7 +583,7 @@ Process start to `main` drops to **~0.75 ms**.
 - Outputs are caller-allocated `buf<u64>` slices (`std.buf.filled` + `std.buf.slice_mut`),
   sized by convention per call (documented in `src/host.blood`).
 - Failures return a non-zero `u64`/status or `0` handle; `Host.last_error(mut out)` copies the
-  message, wrapped as `bloodplayer.host_error()`.
+  message, wrapped as `plasma.host_error()`.
 - Media handles are generation ids validated by slot lookup; prefetch returns a token joined
   with `media_join` (the calling thread blocks in `pthread_join`).
 - Window state is a single process-global; one window per process.

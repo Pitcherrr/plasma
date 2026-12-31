@@ -1,4 +1,4 @@
-// Anton glyph alpha masks for the bloodplayer control bar.
+// Anton glyph alpha masks for the plasma control bar.
 // Rasterized offline from Anton Regular (Anton-Regular.ttf) at a 64-row design height
 // covering font units +1800 (above cap height) .. -32 (below baseline), 1832 units.
 // Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git).

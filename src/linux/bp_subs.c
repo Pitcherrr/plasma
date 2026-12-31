@@ -42,7 +42,7 @@ typedef struct {
 static BpSubs g_subs[BP_MAX_SUBS];
 static uint64_t g_next_sub = 0;
 
-BP_EXPORT uint64_t bloodplayer_subtitle_free(uint64_t handle);
+BP_EXPORT uint64_t plasma_subtitle_free(uint64_t handle);
 
 static BpSubs *sub_lookup(uint64_t id) {
   if (!id) return NULL;
@@ -506,7 +506,7 @@ static void parse_ass_text(BpSubs *sb, char *text) {
   }
 }
 
-BP_EXPORT uint64_t bloodplayer_subtitle_load_sidecar(const uint8_t *path, uint64_t path_len) {
+BP_EXPORT uint64_t plasma_subtitle_load_sidecar(const uint8_t *path, uint64_t path_len) {
   bp_clear_error();
   char *p = bp_strdup_slice(path, path_len, "subtitle path");
   if (!p) return 0;
@@ -563,7 +563,7 @@ BP_EXPORT uint64_t bloodplayer_subtitle_load_sidecar(const uint8_t *path, uint64
   free(p);
   if (parse_sidecar_text(sb, text, got) != 0) {
     free(text);
-    (void)bloodplayer_subtitle_free(id);
+    (void)plasma_subtitle_free(id);
     bp_set_error("subtitle: out of memory");
     return 0;
   }
@@ -638,7 +638,7 @@ static int bitmap_from_rects(AVSubtitle *sub, uint8_t **out, int *ow, int *oh) {
   return 1;
 }
 
-BP_EXPORT uint64_t bloodplayer_subtitle_load_embedded(uint64_t media, uint64_t ordinal) {
+BP_EXPORT uint64_t plasma_subtitle_load_embedded(uint64_t media, uint64_t ordinal) {
   bp_clear_error();
   int stream_idx = bp_media_sub_stream(media, (int)ordinal);
   const char *path = bp_media_path(media);
@@ -879,7 +879,7 @@ BP_EXPORT uint64_t bloodplayer_subtitle_load_embedded(uint64_t media, uint64_t o
   return id;
 }
 
-BP_EXPORT uint64_t bloodplayer_subtitle_free(uint64_t handle) {
+BP_EXPORT uint64_t plasma_subtitle_free(uint64_t handle) {
   BpSubs *sb = sub_lookup(handle);
   if (!sb) return 0;
   for (size_t i = 0; i < sb->count; i++) {
@@ -896,12 +896,12 @@ BP_EXPORT uint64_t bloodplayer_subtitle_free(uint64_t handle) {
   return 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_subtitle_count(uint64_t handle) {
+BP_EXPORT uint64_t plasma_subtitle_count(uint64_t handle) {
   BpSubs *sb = sub_lookup(handle);
   return sb ? (uint64_t)sb->count : 0;
 }
 
-BP_EXPORT uint64_t bloodplayer_subtitle_text(uint64_t handle, int64_t t_ns, uint8_t *out,
+BP_EXPORT uint64_t plasma_subtitle_text(uint64_t handle, int64_t t_ns, uint8_t *out,
                                              uint64_t cap) {
   BpSubs *sb = sub_lookup(handle);
   if (!sb || !out || cap == 0) return 0;
@@ -915,7 +915,7 @@ BP_EXPORT uint64_t bloodplayer_subtitle_text(uint64_t handle, int64_t t_ns, uint
 
 // Push the subtitle layer for time t_ns into the UI: plain text into the Anton plate, bitmap
 // cues (PGS/DVB/VobSub) or libass-styled ASS into the bitmap layer. Called every present.
-BP_EXPORT uint64_t bloodplayer_subtitle_apply(uint64_t handle, int64_t t_ns) {
+BP_EXPORT uint64_t plasma_subtitle_apply(uint64_t handle, int64_t t_ns) {
   BpSubs *sb = sub_lookup(handle);
   if (!sb) {
     bp_ui_set_subtitle("");

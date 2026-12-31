@@ -3,19 +3,19 @@
 **A media player written in [Blood](https://github.com/anomalyco/blood).**
 
 Plasma is a native Wayland video/audio player and image displayer built to be driven entirely
-by agents and optimised for time to first frame (TTFF).  The binary, package and config
-identifiers remain `bloodplayer` (so it does not collide with KDE Plasma's names); `Plasma` is
-the project's display name and tagline.
+by agents and optimised for time to first frame (TTFF).  Its binary, package, configuration and
+control socket are all named `plasma` (`target/plasma`, `target/plasma-full`,
+`~/.config/plasma/config`, `$XDG_RUNTIME_DIR/plasma-<pid>.sock`).
 
 - **Minimal dependencies.** Runtime deps are Wayland client, the C runtime, zlib, libdav1d,
   libffi, and OpenSSL (only pulled in by the static FFmpeg for HTTPS/TLS network
   streams).  Video decoding, subtitle extraction and scaling come from a minimal static FFmpeg
   (only the decoders and demuxers we use, linked into the binary), so there is no system FFmpeg
   shared-library closure and no toolkit, GL, font or compositor library startup cost.
-- **Two builds, like Linux VLC plus a bundled fallback.** `target/bloodplayer` (default) is
+- **Two builds, like Linux VLC plus a bundled fallback.** `target/plasma` (default) is
   self-contained: minimal static FFmpeg bundled into the binary, no FFmpeg install needed,
-  built for lowest TTFF. `target/bloodplayer-full` (`scripts/bloodplayer build-full`,
-  `run-full`, or `BLOODPLAYER_FLAVOR=full`) links the **system FFmpeg** shared libraries instead
+  built for lowest TTFF. `target/plasma-full` (`scripts/plasma build-full`,
+  `run-full`, or `PLASMA_FLAVOR=full`) links the **system FFmpeg** shared libraries instead
   — the way distro VLC packages work on Linux — so it inherits every container, codec and
   protocol the system FFmpeg was built with (AVI/FLV/WMV, MP3/FLAC/WAV/OGG, etc.). The full
   binary is ~1 MB plus the system libs; the core is ~13 MB with no FFmpeg runtime dependency.
@@ -90,8 +90,8 @@ the project's display name and tagline.
   (AUTO/OFF/ANY/ENG/JPN/…).  Audio on/off is intentionally not a setting there — use the
   speaker/mute control (or `--no-audio` for silent/benchmark runs).  Every change applies live
   and is saved immediately to
-  `~/.config/bloodplayer/config` (or `$XDG_CONFIG_HOME/bloodplayer/config`,
-  `$BLOODPLAYER_CONFIG`, or `--config PATH`); the main bar also has its own volume slider and
+  `~/.config/plasma/config` (or `$XDG_CONFIG_HOME/plasma/config`,
+  `$PLASMA_CONFIG`, or `--config PATH`); the main bar also has its own volume slider and
   mute button.  The same settings can be driven through the control socket (`ui_scale`,
   `volume`, `mute`, `auto_hide`, `audio`, `settings open|close`).
 - **Hardware decoding, platform autodetect.** VAAPI (AMD/Intel) and NVIDIA NVDEC through CUDA
@@ -119,7 +119,7 @@ the project's display name and tagline.
 - **Agent-first.** Every command prints one JSON line; a running player is controlled through
   a Unix socket with informational JSON replies; `probe`, `frame`, `bench` and `--once` cover
   inspection, deterministic frame dumps and TTFF measurement without touching a GUI.
-- **Off-screen testing.** `scripts/vdisplay.sh` routes `bloodplayer` windows to a silent
+- **Off-screen testing.** `scripts/vdisplay.sh` routes `plasma` windows to a silent
   headless monitor in Hyprland so tests never appear on (or disturb) your desktop.
 
 See [docs/TTFF.md](docs/TTFF.md) for measured startup numbers and the optimisation log.
@@ -127,33 +127,33 @@ See [docs/TTFF.md](docs/TTFF.md) for measured startup numbers and the optimisati
 ## Quick start
 
 ```sh
-./scripts/bloodplayer setup          # Blood 0.0.23 toolchain + minimal static FFmpeg (nasm optional)
-./scripts/bloodplayer build          # -> target/bloodplayer (bundled minimal static FFmpeg)
-./scripts/bloodplayer build-full     # -> target/bloodplayer-full (links system FFmpeg, plays anything it can)
+./scripts/plasma setup          # Blood 0.0.23 toolchain + minimal static FFmpeg (nasm optional)
+./scripts/plasma build          # -> target/plasma (bundled minimal static FFmpeg)
+./scripts/plasma build-full     # -> target/plasma-full (links system FFmpeg, plays anything it can)
 
 # Display a video or image on your real Wayland desktop
-./scripts/bloodplayer run play clip.mp4
-./scripts/bloodplayer run-full play song.mp3          # system-FFmpeg full flavour (AVI/FLV/MP3/FLAC/...)
-BLOODPLAYER_FLAVOR=full ./scripts/bloodplayer run play clip.avi
-./scripts/bloodplayer run play clip.mp4 --hw vaapi   # use hardware decoding
-./scripts/bloodplayer run play clip.mp4 --present dmabuf   # GPU + dmabuf, auto NVDEC/VAAPI zero-copy
-./scripts/bloodplayer run play clip.mp4 --hw nvdec        # force NVIDIA NVDEC
-./scripts/bloodplayer run image photo.png
+./scripts/plasma run play clip.mp4
+./scripts/plasma run-full play song.mp3          # system-FFmpeg full flavour (AVI/FLV/MP3/FLAC/...)
+PLASMA_FLAVOR=full ./scripts/plasma run play clip.avi
+./scripts/plasma run play clip.mp4 --hw vaapi   # use hardware decoding
+./scripts/plasma run play clip.mp4 --present dmabuf   # GPU + dmabuf, auto NVDEC/VAAPI zero-copy
+./scripts/plasma run play clip.mp4 --hw nvdec        # force NVIDIA NVDEC
+./scripts/plasma run image photo.png
 
 # ...or off-screen on Hyprland's headless virtual monitor (recommended for agents/tests)
-./scripts/bloodplayer vrun play clip.mp4 --paused --socket /tmp/bp.sock
+./scripts/plasma vrun play clip.mp4 --paused --socket /tmp/bp.sock
 
 # Drive it from another shell
-./scripts/bloodplayer ctl /tmp/bp.sock state
-./scripts/bloodplayer ctl /tmp/bp.sock seek 1.5s
-./scripts/bloodplayer ctl /tmp/bp.sock step 3
-./scripts/bloodplayer ctl /tmp/bp.sock frame shot.png
-./scripts/bloodplayer ctl /tmp/bp.sock quit
+./scripts/plasma ctl /tmp/bp.sock state
+./scripts/plasma ctl /tmp/bp.sock seek 1.5s
+./scripts/plasma ctl /tmp/bp.sock step 3
+./scripts/plasma ctl /tmp/bp.sock frame shot.png
+./scripts/plasma ctl /tmp/bp.sock quit
 
 # Non-interactive helpers
-./scripts/bloodplayer probe clip.mp4
-./scripts/bloodplayer frame clip.mp4 --at 1.0 --out frame.png
-./scripts/bloodplayer bench clip.mp4 --repeat 5 --warm 2
+./scripts/plasma probe clip.mp4
+./scripts/plasma frame clip.mp4 --at 1.0 --out frame.png
+./scripts/plasma bench clip.mp4 --repeat 5 --warm 2
 ```
 
 `play`/`image` open a window, play video or audio-only media (images display statically), listen on a control socket
@@ -225,11 +225,11 @@ open they stay visible.  Still images show no control bar.
 
 ### Config file
 
-Settings live in `--config PATH`, else `$BLOODPLAYER_CONFIG`, else
-`$XDG_CONFIG_HOME/bloodplayer/config`, else `~/.config/bloodplayer/config`:
+Settings live in `--config PATH`, else `$PLASMA_CONFIG`, else
+`$XDG_CONFIG_HOME/plasma/config`, else `~/.config/plasma/config`:
 
 ```ini
-# bloodplayer settings (edited by the in-window settings page)
+# plasma settings (edited by the in-window settings page)
 ui_scale=0.70
 volume=1.00
 auto_hide_ms=2500
@@ -283,7 +283,7 @@ While the window is focused:
 
 1. It probes DRM render nodes and picks one that can export dmabufs accepted by the compositor
    (on a hybrid AMD+NVIDIA machine where Hyprland renders on NVIDIA, it picks the NVIDIA node;
-   override with `BLOODPLAYER_GPU_DEVICE=/dev/dri/renderD129`).
+   override with `PLASMA_GPU_DEVICE=/dev/dri/renderD129`).
 2. Decoded frames are sampled as YUV textures in a shader that converts to RGB, scales into the
    letterboxed video rect and composites the premultiplied RGBA control strip.
 3. The result is rendered into a GL texture exported with `eglExportDMABUFImageMESA` and
@@ -307,7 +307,7 @@ measured minimum.
 Audio is enabled by default for media with an audio stream and follows the playback state:
 paused windows are silent until play; resume, seek, loop, timeline scrubs and speed changes
 restart the audio stream at the displayed video frame so it stays in sync. The output goes to
-the default PipeWire/PulseAudio sink; set `BLOODPLAYER_AUDIO_SINK=<sink>` to choose a sink by
+the default PipeWire/PulseAudio sink; set `PLASMA_AUDIO_SINK=<sink>` to choose a sink by
 name, or use `PULSE_SERVER` / `PULSE_SINK` as usual. Use `--no-audio` (or `--volume 0`) for
 silent runs and benchmarks. By default non-1x speeds are **pitch-preserving**: decoded audio
 is resampled to 48 kHz at its original pitch and passed through a built-in streaming WSOLA
@@ -327,8 +327,8 @@ temporary null sink, never to speakers.
 (alias `--hw cuda`) and `--hw none` override it; failed hardware init/first decode falls back to
 software. The default is `--hw none` on the `shm` path (lowest TTFF); selecting
 `--present dmabuf` without an explicit `--hw` defaults to `--hw auto` so the GPU pipeline is
-used end to end. `BLOODPLAYER_HW_BACKEND=vaapi|nvdec|none`, `BLOODPLAYER_VAAPI_DEVICE`,
-`BLOODPLAYER_CUDA_DEVICE=0` and `BLOODPLAYER_GPU_DEVICE` override detection.
+used end to end. `PLASMA_HW_BACKEND=vaapi|nvdec|none`, `PLASMA_VAAPI_DEVICE`,
+`PLASMA_CUDA_DEVICE=0` and `PLASMA_GPU_DEVICE` override detection.
 `--threads auto` (the default) uses the fast single-thread decoder for the first frame and
 switches to frame-threaded decoding before playback frames, resetting the cadence for that one
 transition; `--threads single` keeps one thread throughout (lowest decode cost for easy clips,
@@ -342,10 +342,10 @@ init is ~15 ms. AV1 currently falls back to libdav1d software on this setup.
 ## Build and test
 
 ```sh
-./scripts/bloodplayer check          # Blood typecheck + lint (0 findings)
-./scripts/bloodplayer test           # Blood unit tests
+./scripts/plasma check          # Blood typecheck + lint (0 findings)
+./scripts/plasma test           # Blood unit tests
 ./tests/smoke.sh                     # end-to-end CLI/control/window/bench smoke test
-./scripts/bloodplayer build-full     # optional: system-FFmpeg full build (the VLC Linux model)
+./scripts/plasma build-full     # optional: system-FFmpeg full build (the VLC Linux model)
 ```
 
 `scripts/package.sh` produces release artifacts under `dist/`: a source tarball, a binary
@@ -361,8 +361,8 @@ licensed (`LICENSE`); third-party notices are in `THIRD-PARTY-NOTICES.md`, with 
 ```
 
 To install a binary tarball system-wide (default prefix `/usr/local`, honours `PREFIX` and
-`DESTDIR`): unpack it and run `sudo ./install.sh`.  It installs `bloodplayer` (and
-`bloodplayer-full` if present), the desktop file, scalable icon, man page and documentation.
+`DESTDIR`): unpack it and run `sudo ./install.sh`.  It installs `plasma` (and
+`plasma-full` if present), the desktop file, scalable icon, man page and documentation.
 A GitHub Actions workflow (`.github/workflows/ci.yml`) runs build/check/tests/packaging in an
 Arch Linux container.
 
@@ -370,16 +370,16 @@ Arch Linux container.
 vendored FFmpeg include path, and builds against the system `libavformat`/`libavcodec`/… so the
 full binary automatically has every demuxer, decoder and protocol the installed FFmpeg
 provides. It needs FFmpeg development headers (`pkg-config libavformat libavcodec libswscale
-libswresample libavutil`). `run-full`/`vrun-full` and `BLOODPLAYER_FLAVOR=full` select it;
+libswresample libavutil`). `run-full`/`vrun-full` and `PLASMA_FLAVOR=full` select it;
 the core build remains the TTFF-optimised default. `tests/smoke.sh` builds and exercises the
 full flavour too when system FFmpeg development files are present.
 
 `scripts/vdisplay.sh start|stop|status|run -- CMD...` manages the off-screen Hyprland monitor.
-`run` creates `BP-VIRTUAL` (2560x1600@60 headless by default; override with `BLOODPLAYER_VMODE`), binds workspace `bp-agent` to it, adds a
-runtime window rule (`class ^bloodplayer$ -> bp-agent silent, no_focus, no_anim, float`) and
+`run` creates `BP-VIRTUAL` (2560x1600@60 headless by default; override with `PLASMA_VMODE`), binds workspace `bp-agent` to it, adds a
+runtime window rule (`class ^plasma$ -> bp-agent silent, no_focus, no_anim, float`) and
 sets that workspace active on the virtual monitor only.  It removes the rule and output when the
 command exits and never changes the active workspace on your physical monitor.  Without
-Hyprland, `scripts/bloodplayer vrun` simply runs the player normally; use `--headless` for
+Hyprland, `scripts/plasma vrun` simply runs the player normally; use `--headless` for
 display-free checks.
 
 Build dependencies: `clang` 19+ (C23), `gcc`/`make`, `curl`, `pkg-config`, `zlib` headers,
@@ -391,7 +391,7 @@ recommended (x86 assembly in FFmpeg; rerun `scripts/setup-ffmpeg.sh --force` aft
 it).  Audio needs no build dependency: `libpulse-simple.so.0` (shipped by PipeWire/PulseAudio)
 is loaded at runtime.  `ffmpeg` CLI and `jq` are only needed by the dev/test scripts (the HTTP
 test server is the test-only C helper `tests/http_serve.c`).  Tests isolate settings with
-`BLOODPLAYER_CONFIG` in `target/test-out/` so they never touch your real config file.
+`PLASMA_CONFIG` in `target/test-out/` so they never touch your real config file.
 
 ## Layout
 
@@ -400,7 +400,7 @@ src/                      Blood code (CLI, state machine, control protocol, JSON
   host.blood              extern service Host: the only FFI boundary
   session.blood           playback session loop, commands, keys, events, track/subtitle switching
   playlist.blood          playlist/M3U loading and sidecar path helpers
-  config.blood            settings struct, config load/parse/save (~/.config/bloodplayer/config)
+  config.blood            settings struct, config load/parse/save (~/.config/plasma/config)
   options.blood           CLI flag parsing
   media.blood             metadata, audio-track/subtitle labels and decode wrappers
   scaler.blood            GPU quality-scaler policy + GLSL shader source (bilinear/cubic)
@@ -424,7 +424,7 @@ packaging/                desktop entry, SVG icon, man page, install.sh
 licenses/                 third-party license texts + FFmpeg source/relinking offer
 tests/smoke.sh            end-to-end checks (headless + off-screen window + bench)
 docs/                     ARCHITECTURE.md, PROTOCOL.md, TTFF.md
-skills/bloodplayer/       skill for coding agents
+skills/plasma/       skill for coding agents
 .github/workflows/ci.yml  Arch Linux container CI (build, lint, tests, package)
 ```
 

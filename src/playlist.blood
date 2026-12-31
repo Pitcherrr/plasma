@@ -1,5 +1,5 @@
 /// Playlist file loading (.m3u / plain one-path-per-line) and path helpers.
-namespace bloodplayer
+namespace plasma
 
 fn dir_of(path: str) -> str {
     let slash = path.rfind("/") ?? return ""

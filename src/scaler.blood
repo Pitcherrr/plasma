@@ -1,7 +1,7 @@
 /// GPU quality scaler policy + GLSL shader source, owned by Blood and handed to the C GPU
 /// host via Host.gpu_set_scaler. Bilinear is the fast path; cubic is Catmull-Rom 4x4
 /// (bicubic) with a 4x4 stratified prefilter when downscaling by more than 2x.
-namespace bloodplayer
+namespace plasma
 
 pub const SCALER_BILINEAR: u64 = 0
 pub const SCALER_CUBIC: u64 = 1
