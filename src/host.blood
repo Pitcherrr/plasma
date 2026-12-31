@@ -1,0 +1,159 @@
+/// Native host boundary: Wayland presentation and FFmpeg media decode live behind one
+/// `extern service` implemented in `src/linux/`. Nothing above this file sees raw pointers.
+namespace bloodplayer
+
+pub extern service Host {
+    /// Monotonic nanoseconds at process start.
+    fn boot_ns() -> u64 = "bloodplayer_boot_ns"
+    /// Monotonic nanoseconds now.
+    fn now_ns() -> u64 = "bloodplayer_now_ns"
+    /// Copy the last host error message into `out`; returns bytes written.
+    fn last_error(mut out: [u8]) -> u64 = "bloodplayer_last_error"
+
+    /// Open the Wayland window. flags bit 0 = fullscreen. Returns 0 on success.
+    fn window_open(title: [u8], width: u64, height: u64, flags: u64) -> u64 = "bloodplayer_window_open"
+    fn window_close() -> u64 = "bloodplayer_window_close"
+    fn window_size(mut out: [u64]) -> u64 = "bloodplayer_window_size"
+    fn window_set_title(title: [u8]) -> u64 = "bloodplayer_window_set_title"
+    fn window_set_fullscreen(on: u64) -> u64 = "bloodplayer_window_set_fullscreen"
+    fn window_resize(width: u64, height: u64) -> u64 = "bloodplayer_window_resize"
+    /// Wait for Wayland events, the control-socket fd, or timeout. Bit 0 = Wayland, bit 1 = fd.
+    fn window_poll(watch_fd: i64, timeout_ms: i64) -> u64 = "bloodplayer_window_poll"
+    /// Pop one queued window event. Types: 1 key, 2 resize, 3 close, 5 presented, 6 discarded,
+    /// 7 toggle play, 8 seek begin (fraction ppm), 9 seek move (fraction ppm), 10 seek end
+    /// (fraction ppm), 11 speed next (new speed milli), 12 ui repaint, 14 settings action
+    /// (BP_UI_SETTINGS_HIT_* value), 15 volume drag live (ppm), 16 volume drag end (ppm),
+    /// 17 mute toggle, 18 wheel volume (a=+1/-1), 19 wheel seek 5s (a=+1 forward/-1 back),
+    /// 20 file dropped (call window_take_drop), 21 context menu action (BP_UI_CTX_* value).
+    fn window_event(mut out: [u64]) -> u64 = "bloodplayer_window_event"
+    /// Set the active subtitle cue text drawn above the controls (empty clears it).
+    fn window_set_subtitle(text: [u8]) -> u64 = "bloodplayer_window_set_subtitle"
+    /// Copy and clear the path of a file dropped onto the window (drag-and-drop); returns bytes.
+    fn window_take_drop(mut out: [u8]) -> u64 = "bloodplayer_window_take_drop"
+    /// Subtitle size (50..250%) and vertical raise (0..100) passed to the UI.
+    fn window_set_subtitle_style(scale_pct: u64, pos_pct: u64) -> u64 = "bloodplayer_window_set_subtitle_style"
+    /// Open the compact context menu at (x,y) in window pixels, or close it when x < 0.
+    fn window_context(x: i64, y: i64) -> u64 = "bloodplayer_window_context"
+    /// [width, height, presented_count, last_presented_age_ns, last_commit_age_ns, buffers, configured, commits]
+    fn window_info(mut out: [u64]) -> u64 = "bloodplayer_window_info"
+
+    /// Scale the current media frame into a free shm buffer, draw the playback controls and
+    /// commit. mode: 0 fit, 1 actual. ui: [playing, position_ns, duration_ns, speed_milli]
+    /// (pass zeros to hide the controls). out: [win_w, win_h, x, y, w, h, commit_age_ns, sws_us].
+    fn present(media: u64, mode: u64, ui: [u64], mut out: [u64]) -> u64 = "bloodplayer_present"
+
+    /// Probe metadata without keeping a decoder open.
+    fn media_probe(path: [u8], flags: u64, mut out: [u64]) -> u64 = "bloodplayer_media_probe"
+    /// Start opening + decoding the first frame on a worker thread. Returns a join token.
+    fn media_prefetch(path: [u8], flags: u64, start_ns: i64) -> u64 = "bloodplayer_media_prefetch"
+    /// Wait for a prefetch and return the media handle (0 on error).
+    fn media_join(token: u64) -> u64 = "bloodplayer_media_join"
+    fn media_open(path: [u8], flags: u64) -> u64 = "bloodplayer_media_open"
+    fn media_close(handle: u64) -> u64 = "bloodplayer_media_close"
+    fn media_info(handle: u64, mut out: [u64]) -> u64 = "bloodplayer_media_info"
+    /// Decode the next frame. 0 frame, 1 eof, 2 error. out: [pts_ns, decode_us, index, w, h].
+    fn media_next(handle: u64, mut out: [u64]) -> u64 = "bloodplayer_media_next"
+    /// Decode the frame displayed at `t_ns`. 0 frame, 1 none, 2 error. out as media_next.
+    fn media_seek(handle: u64, t_ns: i64, mut out: [u64]) -> u64 = "bloodplayer_media_seek"
+    fn media_pts(handle: u64, mut out: [u64]) -> u64 = "bloodplayer_media_pts"
+    fn media_save_png(handle: u64, path: [u8]) -> u64 = "bloodplayer_media_save_png"
+    /// 1 when the decoder is using hardware frames, else 0.
+    fn media_hw(handle: u64) -> u64 = "bloodplayer_media_hw"
+    /// Hardware decoder API: 0 software, 1 VAAPI, 2 NVDEC/CUDA.
+    fn media_hw_backend(handle: u64) -> u64 = "bloodplayer_media_hw_backend"
+    /// Mark that playback is starting (allows auto/hybrid threading to switch after frame 1).
+    fn media_playback(handle: u64) -> u64 = "bloodplayer_media_playback"
+    /// Perform the pending hybrid thread switch before starting the playback clock/audio.
+    fn media_prepare_playback(handle: u64) -> u64 = "bloodplayer_media_prepare_playback"
+    /// 1 once if the decoder just switched to frame-threaded playback; clears the flag.
+    fn media_take_switched(handle: u64) -> u64 = "bloodplayer_media_take_switched"
+    /// Number of audio tracks in the opened media.
+    fn media_audio_tracks(handle: u64) -> u64 = "bloodplayer_media_audio_tracks"
+    /// Human label for audio track `ordinal` (codec/language/channels), copied into `out`.
+    fn media_audio_label(handle: u64, ordinal: u64, mut out: [u8]) -> u64 = "bloodplayer_media_audio_label"
+    /// ISO 639 language metadata of audio track `ordinal` (empty when absent).
+    fn media_audio_language(handle: u64, ordinal: u64, mut out: [u8]) -> u64 = "bloodplayer_media_audio_language"
+    /// ISO 639 language metadata of embedded subtitle track `ordinal` (empty when absent).
+    fn media_sub_language(handle: u64, ordinal: u64, mut out: [u8]) -> u64 = "bloodplayer_media_sub_language"
+    /// Number of embedded subtitle tracks in the opened media.
+    fn media_sub_tracks(handle: u64) -> u64 = "bloodplayer_media_sub_tracks"
+    /// Number of container chapters (capped at 64).
+    fn media_chapters(handle: u64) -> u64 = "bloodplayer_media_chapters"
+    /// Chapter bounds in ns: out = [start_ns, end_ns]; returns 0 on success.
+    fn media_chapter_info(handle: u64, idx: u64, mut out: [u64]) -> u64 = "bloodplayer_media_chapter_info"
+    /// Chapter title copied into `out`; returns bytes written.
+    fn media_chapter_title(handle: u64, idx: u64, mut out: [u8]) -> u64 = "bloodplayer_media_chapter_title"
+    /// Human label for embedded subtitle track `ordinal`, copied into `out`.
+    fn media_sub_label(handle: u64, ordinal: u64, mut out: [u8]) -> u64 = "bloodplayer_media_sub_label"
+    /// Number of mid-stream reconnect/recovery reopenings performed for this handle.
+    fn media_recoveries(handle: u64) -> u64 = "bloodplayer_media_recoveries"
+
+    /// Load an external SRT/WebVTT subtitle file into a subtitle handle (0 on error).
+    fn subtitle_load_sidecar(path: [u8]) -> u64 = "bloodplayer_subtitle_load_sidecar"
+    /// Extract + decode an embedded subtitle track (0-based ordinal) from `media` (0 on error).
+    fn subtitle_load_embedded(media: u64, ordinal: u64) -> u64 = "bloodplayer_subtitle_load_embedded"
+    fn subtitle_free(handle: u64) -> u64 = "bloodplayer_subtitle_free"
+    fn subtitle_count(handle: u64) -> u64 = "bloodplayer_subtitle_count"
+    /// Copy the active cue text at `t_ns` into `out`; returns bytes written (0 = no cue).
+    fn subtitle_text(handle: u64, t_ns: i64, mut out: [u8]) -> u64 = "bloodplayer_subtitle_text"
+    /// Push the active subtitle layer for `t_ns` into the UI (text plate, bitmap cue, or
+    /// libass-styled ASS). Pass handle 0 to clear both layers.
+    fn subtitle_apply(handle: u64, t_ns: i64) -> u64 = "bloodplayer_subtitle_apply"
+
+    /// Start audio output for `media` at media time `start_ns` (speed in milli, volume
+    /// 0..2000). Blocks until PulseAudio/PipeWire accepted the first PCM chunk; 0 on success.
+    fn audio_start(media: u64, start_ns: i64, speed_milli: u64, volume_milli: u64) -> u64 = "bloodplayer_audio_start"
+    /// Track-selecting + pitch-preserving variant: `track` is the 0-based audio track ordinal
+    /// (use 999999 for best), `preserve_pitch` 1 = WSOLA time-stretch instead of resampling.
+    fn audio_start_ex(media: u64, track: u64, start_ns: i64, speed_milli: u64, volume_milli: u64, preserve_pitch: u64) -> u64 = "bloodplayer_audio_start_ex"
+    fn audio_stop(media: u64) -> u64 = "bloodplayer_audio_stop"
+    /// Audible media position in ns, or -1 when no audio is active for this handle.
+    fn audio_position_ns(media: u64) -> i64 = "bloodplayer_audio_position_ns"
+    fn audio_active(media: u64) -> u64 = "bloodplayer_audio_active"
+    fn audio_set_volume(media: u64, volume_milli: u64) -> u64 = "bloodplayer_audio_set_volume"
+
+    /// Set the control-bar UI size factor (milli, 500..1500; 700 = 70% default).
+    fn ui_set_scale(scale_milli: u64) -> u64 = "bloodplayer_ui_set_scale"
+    /// Open (1), close (0) or toggle (-1) the in-window settings panel; returns new state.
+    fn window_settings(open: i64) -> u64 = "bloodplayer_window_settings"
+    /// 1 while the play-button blood fluid needs animation frames (hover, pull, splash, settle).
+    fn ui_animating() -> u64 = "bloodplayer_ui_animating"
+
+    /// Process id (for default socket paths).
+    fn pid() -> i64 = "bloodplayer_pid"
+    /// Control socket primitives (plain i64 descriptors, no linear handles cross the FFI).
+    fn ctl_listen(path: [u8]) -> i64 = "bloodplayer_ctl_listen"
+    fn ctl_accept(listener: i64) -> i64 = "bloodplayer_ctl_accept"
+    fn ctl_read(fd: i64, mut out: [u8]) -> i64 = "bloodplayer_ctl_read"
+    fn ctl_write(fd: i64, bytes: [u8]) -> i64 = "bloodplayer_ctl_write"
+    fn ctl_close(fd: i64) -> i64 = "bloodplayer_ctl_close"
+    fn ctl_connect(path: [u8]) -> i64 = "bloodplayer_ctl_connect"
+    fn unlink(path: [u8]) -> i64 = "bloodplayer_unlink"
+
+    /// Initialize the GPU dmabuf presenter (EGL/GLES + compositor GPU). 0 on success.
+    fn gpu_init() -> u64 = "bloodplayer_gpu_init"
+    fn gpu_shutdown() -> u64 = "bloodplayer_gpu_shutdown"
+    /// GPU/dma-buf presentation with the same ui/out contract as `present`.
+    fn gpu_present(media: u64, mode: u64, ui: [u64], mut out: [u64]) -> u64 = "bloodplayer_gpu_present"
+    /// 1 when the last GPU-presented frame sampled VAAPI dmabufs directly (zero-copy).
+    fn gpu_last_zero_copy() -> u64 = "bloodplayer_gpu_last_zero_copy"
+    /// Install the GPU scaler fragment shader source + quality mode (0 bilinear, 1 cubic).
+    /// Must be called before gpu_init for the first shader; rebuilding at runtime works too.
+    fn gpu_set_scaler(quality: u64, source: [u8]) -> u64 = "bloodplayer_gpu_set_scaler"
+    /// Copy the codec name for a codec id into `out`; returns bytes written.
+    fn codec_name(codec_id: u64, mut out: [u8]) -> u64 = "bloodplayer_codec_name"
+    /// Copy the pixel format name for a (format + 1) value into `out`.
+    fn pix_fmt_name(fmt_plus1: u64, mut out: [u8]) -> u64 = "bloodplayer_pix_fmt_name"
+}
+
+pub const ERROR_CAP: u64 = 2048
+
+/// The native host's last error message, or `""`.
+pub fn host_error() -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(ERROR_CAP, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, ERROR_CAP)
+    let n = Host.last_error(mut sl)
+    let len = if n > ERROR_CAP { ERROR_CAP } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}

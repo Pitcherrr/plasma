@@ -1,0 +1,434 @@
+/// Media metadata and decode control over the native FFmpeg host.
+namespace bloodplayer
+
+@derive(Copy)
+pub struct MediaMeta {
+    pub kind: u64
+    pub width: u64
+    pub height: u64
+    pub fps_num: u64
+    pub fps_den: u64
+    pub duration_ns: u64
+    pub has_audio: bool
+    pub codec_id: u64
+    pub pix_fmt: u64
+    pub bit_rate: u64
+    pub streams: u64
+    pub n_frames: u64
+    pub rotation: u64
+    pub open_us: u64
+    pub decode_us: u64
+    pub frames_decoded: u64
+}
+
+pub fn MediaMeta.is_image(m: MediaMeta) -> bool { m.kind == 1 }
+pub fn MediaMeta.is_audio(m: MediaMeta) -> bool { m.kind == 2 }
+
+pub fn MediaMeta.kind_name(m: MediaMeta) -> str {
+    if m.kind == 1 { "image" } else if m.kind == 2 { "audio" } else { "video" }
+}
+
+pub fn MediaMeta.fps_valid(m: MediaMeta) -> bool { m.fps_num > 0 && m.fps_den > 0 }
+
+pub fn MediaMeta.frame_dur_ns(m: MediaMeta) -> u64 {
+    if !m.fps_valid() { return 0 }
+    (m.fps_den * 1_000_000_000 + m.fps_num / 2) / m.fps_num
+}
+
+pub fn MediaMeta.codec_name(m: MediaMeta) -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(64, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 64)
+    let n = Host.codec_name(m.codec_id, mut sl)
+    let len = if n > 64 { 64 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+pub fn MediaMeta.pix_fmt_name(m: MediaMeta) -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(64, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 64)
+    let n = Host.pix_fmt_name(m.pix_fmt, mut sl)
+    let len = if n > 64 { 64 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+/// The media metadata fields as a JSON object (no surrounding braces).
+pub fn meta_fields_json(m: MediaMeta) -> str needs { Host } {
+    let out = "\"kind\":${json_str(m.kind_name())}"
+    out.push(",\"width\":${m.width},\"height\":${m.height}")
+    out.push(",\"fps_num\":${m.fps_num},\"fps_den\":${m.fps_den}")
+    out.push(",\"duration_ms\":${ms3_from_ns(m.duration_ns)}")
+    out.push(",\"frame_dur_ms\":${ms3_from_ns(m.frame_dur_ns())}")
+    out.push(",\"has_audio\":${m.has_audio}")
+    out.push(",\"codec\":${json_str(m.codec_name())}")
+    out.push(",\"codec_id\":${m.codec_id}")
+    out.push(",\"pix_fmt\":${json_str(m.pix_fmt_name())}")
+    out.push(",\"bit_rate\":${m.bit_rate}")
+    out.push(",\"n_frames\":${m.n_frames}")
+    out.push(",\"rotation\":${m.rotation}")
+    out
+}
+
+/// Open flag: force full stream probing (used by the `probe` command for complete metadata).
+pub const OPEN_FULL_INFO: u64 = 16
+/// Open flag: keep VAAPI frames on the GPU for zero-copy dmabuf presentation.
+pub const OPEN_ZEROCOPY: u64 = 128
+
+/// Decode-thread mode: 0 slice, 1 single, 2 frame, 3 auto. `slow` disables fast-open tuning.
+/// Hardware mode defaults to off; use `open_flags_hw` to request `vaapi` or `auto`.
+pub fn open_flags(threads: str, slow: bool) -> u64 {
+    open_flags_hw(threads, slow, "none")
+}
+
+/// Hardware mode: `none` = CPU only, `vaapi` = force VAAPI, `nvdec`/`cuda` = force NVDEC,
+/// `auto` = autodetect the display GPU's API (NVIDIA -> NVDEC/CUDA, AMD/Intel -> VAAPI).
+pub fn hw_mode_code(hw: str) -> u64 {
+    match hw {
+        "vaapi" => 1,
+        "auto" => 2,
+        "nvdec" => 3,
+        "cuda" => 3,
+        _ => 0,
+    }
+}
+
+pub fn open_flags_hw(threads: str, slow: bool, hw: str) -> u64 {
+    let mode: u64 = match threads {
+        "single" => 1,
+        "frame" => 2,
+        "auto" => 3,
+        _ => 0,
+    }
+    let f = mode | (hw_mode_code(hw) << 5)
+    if slow { f | 4 } else { f }
+}
+
+pub fn media_hw_active(handle: u64) -> bool needs { Host } { Host.media_hw(handle) != 0 }
+
+pub fn media_hw_api(handle: u64) -> str needs { Host } {
+    match Host.media_hw_backend(handle) {
+        1 => "vaapi",
+        2 => "nvdec",
+        _ => "software",
+    }
+}
+
+pub fn meta_from_words(w: buf<u64>) -> MediaMeta {
+    MediaMeta {
+        kind: w.get(0),
+        width: w.get(1),
+        height: w.get(2),
+        fps_num: w.get(3),
+        fps_den: w.get(4),
+        duration_ns: w.get(5),
+        has_audio: w.get(6) != 0,
+        codec_id: w.get(7),
+        pix_fmt: w.get(8),
+        bit_rate: w.get(9),
+        streams: w.get(10),
+        n_frames: w.get(11),
+        rotation: w.get(12),
+        open_us: w.get(13),
+        decode_us: w.get(14),
+        frames_decoded: w.get(15),
+    }
+}
+
+/// Probe a file without keeping a decoder open.
+pub fn probe(path: str, flags: u64) -> Option<MediaMeta> needs { Host } {
+    let meta: buf<u64> = std.buf.filled<u64>(16, 0)
+    let fields = std.buf.slice_mut<u64>(mut meta, 0, 16)
+    if Host.media_probe(path, flags, mut fields) != 0 { return .None }
+    .Some(meta_from_words(meta))
+}
+
+/// Metadata for an open media handle.
+pub fn media_info(handle: u64) -> Option<MediaMeta> needs { Host } {
+    let meta: buf<u64> = std.buf.filled<u64>(16, 0)
+    let fields = std.buf.slice_mut<u64>(mut meta, 0, 16)
+    if Host.media_info(handle, mut fields) != 0 { return .None }
+    .Some(meta_from_words(meta))
+}
+
+/// Decode the next frame. Returns (status, pts_ns, decode_us, index, w, h).
+/// status: 0 frame, 1 eof, 2 error.
+pub fn media_next(handle: u64) -> (u64, i64, u64, i64, u64, u64) needs { Host } {
+    let out: buf<u64> = std.buf.filled<u64>(5, 0)
+    let fields = std.buf.slice_mut<u64>(mut out, 0, 5)
+    let status = Host.media_next(handle, mut fields)
+    (status, out.get(0).to_i64(), out.get(1), out.get(2).to_i64(), out.get(3), out.get(4))
+}
+
+/// Decode the frame displayed at `t_ns`. Same return shape as media_next.
+pub fn media_seek(handle: u64, t_ns: i64) -> (u64, i64, u64, i64, u64, u64) needs { Host } {
+    let out: buf<u64> = std.buf.filled<u64>(5, 0)
+    let fields = std.buf.slice_mut<u64>(mut out, 0, 5)
+    let status = Host.media_seek(handle, t_ns, mut fields)
+    (status, out.get(0).to_i64(), out.get(1), out.get(2).to_i64(), out.get(3), out.get(4))
+}
+
+pub fn media_pts(handle: u64) -> (i64, i64, bool) needs { Host } {
+    let out: buf<u64> = std.buf.filled<u64>(5, 0)
+    let fields = std.buf.slice_mut<u64>(mut out, 0, 5)
+    if Host.media_pts(handle, mut fields) != 0 { return (0, 0, false) }
+    (out.get(0).to_i64(), out.get(1).to_i64(), out.get(2) != 0)
+}
+
+/// UI and settings state shown by the control bar / settings panel for one present call.
+@derive(Copy)
+pub struct UiInfo {
+    pub playing: bool
+    pub pos_ns: i64
+    pub duration_ns: u64
+    pub speed: f64
+    pub ui_scale: f64
+    pub volume_milli: u64
+    pub auto_hide_ms: u64
+    pub audio_on: bool
+    pub saved: bool
+    pub muted: bool
+    pub live: bool
+    pub audio_only: bool
+    pub scaler: u64
+    pub zoom: u64
+    pub sub_scale_pct: u64
+    pub sub_pos_pct: u64
+    pub audio_lang: u64
+    pub sub_lang: u64
+}
+
+/// Present the current frame into the window with the playback controls and settings panel
+/// reflecting the session state. Returns (ok, win_w, win_h, x, y, w, h, commit_age_ns, sws_us).
+pub fn present_now(handle: u64, zoom: u64, info: UiInfo) -> (bool, u64, u64, u64, u64, u64, u64, u64, u64) needs { Host } {
+    let out: buf<u64> = std.buf.filled<u64>(8, 0)
+    let fields = std.buf.slice_mut<u64>(mut out, 0, 8)
+    let speed_milli = (info.speed * 1000.0 + 0.5).to_u64()
+    let scale_milli = (info.ui_scale * 1000.0 + 0.5).to_u64()
+    let ui = [
+        if info.playing { 1u64 } else { 0u64 },
+        if info.pos_ns > 0 { info.pos_ns.to_u64() } else { 0u64 },
+        info.duration_ns,
+        speed_milli,
+        scale_milli,
+        info.volume_milli,
+        info.auto_hide_ms,
+        if info.audio_on { 1u64 } else { 0u64 },
+        if info.saved { 1u64 } else { 0u64 },
+        if info.muted { 1u64 } else { 0u64 },
+        if info.live { 1u64 } else { 0u64 },
+        if info.audio_only { 1u64 } else { 0u64 },
+        info.scaler,
+        info.zoom,
+        info.sub_scale_pct,
+        info.sub_pos_pct,
+        info.audio_lang,
+        info.sub_lang,
+    ]
+    let r = Host.present(handle, zoom, ui, mut fields)
+    (r == 0, out.get(0), out.get(1), out.get(2), out.get(3), out.get(4), out.get(5), out.get(6), out.get(7))
+}
+
+pub fn save_png(handle: u64, path: str) -> bool needs { Host } {
+    Host.media_save_png(handle, path) == 0
+}
+
+pub fn media_playback(handle: u64) needs { Host } {
+    let _ = Host.media_playback(handle)
+}
+
+/// Perform any pending hybrid thread switch before starting audio/scheduling playback.
+pub fn media_prepare_playback(handle: u64) needs { Host } {
+    let _ = Host.media_prepare_playback(handle)
+}
+
+pub fn media_take_switched(handle: u64) -> bool needs { Host } {
+    Host.media_take_switched(handle) != 0
+}
+
+/// GPU/dma-buf variant of `present_now`: renders with EGL/GLES into a dmabuf wl_buffer.
+pub fn gpu_present_now(handle: u64, zoom: u64, info: UiInfo) -> (bool, u64, u64, u64, u64, u64, u64, u64, u64) needs { Host } {
+    let out: buf<u64> = std.buf.filled<u64>(8, 0)
+    let fields = std.buf.slice_mut<u64>(mut out, 0, 8)
+    let speed_milli = (info.speed * 1000.0 + 0.5).to_u64()
+    let scale_milli = (info.ui_scale * 1000.0 + 0.5).to_u64()
+    let ui = [
+        if info.playing { 1u64 } else { 0u64 },
+        if info.pos_ns > 0 { info.pos_ns.to_u64() } else { 0u64 },
+        info.duration_ns,
+        speed_milli,
+        scale_milli,
+        info.volume_milli,
+        info.auto_hide_ms,
+        if info.audio_on { 1u64 } else { 0u64 },
+        if info.saved { 1u64 } else { 0u64 },
+        if info.muted { 1u64 } else { 0u64 },
+        if info.live { 1u64 } else { 0u64 },
+        if info.audio_only { 1u64 } else { 0u64 },
+        info.scaler,
+        info.zoom,
+        info.sub_scale_pct,
+        info.sub_pos_pct,
+        info.audio_lang,
+        info.sub_lang,
+    ]
+    let r = Host.gpu_present(handle, zoom, ui, mut fields)
+    (r == 0, out.get(0), out.get(1), out.get(2), out.get(3), out.get(4), out.get(5), out.get(6), out.get(7))
+}
+
+/// Set the C control-bar UI size factor live (0.5..1.5; 0.7 is the default 70% size).
+pub fn ui_set_scale(ui_scale: f64) needs { Host } {
+    let scale_milli = (ui_scale * 1000.0 + 0.5).to_u64()
+    let _ = Host.ui_set_scale(scale_milli)
+}
+
+/// Start audio output at media time `start_ns`, resampled for `speed`, volume 0..1 (in
+/// milli). Returns false and leaves host_error() set when no audio backend/stream is usable.
+pub fn audio_start(handle: u64, start_ns: i64, speed: f64, volume_milli: u64) -> bool needs { Host } {
+    let speed_milli = (speed * 1000.0 + 0.5).to_u64()
+    Host.audio_start(handle, start_ns, speed_milli, volume_milli) == 0
+}
+
+pub fn audio_stop(handle: u64) needs { Host } {
+    let _ = Host.audio_stop(handle)
+}
+
+pub fn audio_position_ns(handle: u64) -> i64 needs { Host } {
+    Host.audio_position_ns(handle)
+}
+
+pub fn audio_active(handle: u64) -> bool needs { Host } {
+    Host.audio_active(handle) != 0
+}
+
+pub fn audio_set_volume(handle: u64, volume_milli: u64) needs { Host } {
+    let _ = Host.audio_set_volume(handle, volume_milli)
+}
+
+/// Number of audio tracks in the opened media.
+pub fn audio_track_count(handle: u64) -> u64 needs { Host } {
+    Host.media_audio_tracks(handle)
+}
+
+/// Human label for audio track `ordinal` (codec/language/channels).
+pub fn audio_track_label(handle: u64, ordinal: u64) -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(256, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 256)
+    let n = Host.media_audio_label(handle, ordinal, mut sl)
+    let len = if n > 256 { 256 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+/// Number of embedded subtitle tracks in the opened media.
+pub fn sub_track_count(handle: u64) -> u64 needs { Host } {
+    Host.media_sub_tracks(handle)
+}
+
+/// Human label for embedded subtitle track `ordinal`.
+pub fn sub_track_label(handle: u64, ordinal: u64) -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(256, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 256)
+    let n = Host.media_sub_label(handle, ordinal, mut sl)
+    let len = if n > 256 { 256 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+pub fn media_recoveries(handle: u64) -> u64 needs { Host } { Host.media_recoveries(handle) }
+
+/// Load a sidecar SRT/WebVTT subtitle file; returns subtitle handle (0 on error).
+pub fn subtitle_load_sidecar(path: str) -> u64 needs { Host } {
+    Host.subtitle_load_sidecar(path)
+}
+
+/// Extract + decode embedded subtitle track `ordinal`; returns subtitle handle (0 on error).
+pub fn subtitle_load_embedded(media: u64, ordinal: u64) -> u64 needs { Host } {
+    Host.subtitle_load_embedded(media, ordinal)
+}
+
+pub fn subtitle_free(handle: u64) needs { Host } {
+    if handle != 0 { let _ = Host.subtitle_free(handle) }
+}
+
+pub fn subtitle_count(handle: u64) -> u64 needs { Host } {
+    if handle == 0 { 0 } else { Host.subtitle_count(handle) }
+}
+
+/// Active cue text at `t_ns`, or "" when no cue covers that time.
+pub fn subtitle_at(handle: u64, t_ns: i64) -> str needs { Host } {
+    if handle == 0 { return "" }
+    let b: buf<u8> = std.buf.filled<u8>(2048, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 2048)
+    let n = Host.subtitle_text(handle, t_ns, mut sl)
+    if n == 0 { return "" }
+    let len = if n > 2048 { 2048 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+/// Draw (or clear) the subtitle line for the next present call.
+pub fn window_subtitle_set(text: str) needs { Host } {
+    let _ = Host.window_set_subtitle(text)
+}
+
+/// Path of a file dropped onto the window, or "" when none is pending.
+pub fn window_take_drop() -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(4096, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 4096)
+    let n = Host.window_take_drop(mut sl)
+    if n == 0 { return "" }
+    let len = if n > 4096 { 4096 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+/// Start audio on a specific track with optional pitch-preserving time-stretch.
+pub fn audio_start_track(handle: u64, track: u64, start_ns: i64, speed: f64, volume_milli: u64,
+                         preserve_pitch: bool) -> bool needs { Host } {
+    let speed_milli = (speed * 1000.0 + 0.5).to_u64()
+    Host.audio_start_ex(handle, track, start_ns, speed_milli, volume_milli,
+                        if preserve_pitch { 1u64 } else { 0u64 }) == 0
+}
+
+pub fn chapter_count(handle: u64) -> u64 needs { Host } { Host.media_chapters(handle) }
+
+/// (start_ns, end_ns, title) for chapter `idx`.
+pub fn chapter_info(handle: u64, idx: u64) -> (u64, u64, str) needs { Host } {
+    let out: buf<u64> = std.buf.filled<u64>(2, 0)
+    let fields = std.buf.slice_mut<u64>(mut out, 0, 2)
+    let ok = Host.media_chapter_info(handle, idx, mut fields)
+    let start = if ok == 0 { out.get(0) } else { 0 }
+    let end = if ok == 0 { out.get(1) } else { 0 }
+    let b: buf<u8> = std.buf.filled<u8>(128, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 128)
+    let n = Host.media_chapter_title(handle, idx, mut sl)
+    let len = if n > 128 { 128 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    (start, end, std.text.from_utf8_lossy(ro))
+}
+
+/// Hand the active subtitle layer (text, bitmap cue, or styled ASS) for `t_ns` to the UI.
+pub fn subtitle_apply(handle: u64, t_ns: i64) needs { Host } {
+    let _ = Host.subtitle_apply(handle, t_ns)
+}
+
+fn track_language_str(handle: u64, ordinal: u64, subtitle: bool) -> str needs { Host } {
+    let b: buf<u8> = std.buf.filled<u8>(32, 0u8)
+    let sl: [u8] = std.buf.slice_mut<u8>(mut b, 0, 32)
+    let n = if subtitle { Host.media_sub_language(handle, ordinal, mut sl) } else { Host.media_audio_language(handle, ordinal, mut sl) }
+    if n == 0 { return "" }
+    let len = if n > 32 { 32 } else { n }
+    let ro: [u8] = std.buf.slice<u8>(b, 0, len)
+    std.text.from_utf8_lossy(ro)
+}
+
+/// ISO 639 language metadata of audio track `ordinal` (empty when absent).
+pub fn audio_track_language(handle: u64, ordinal: u64) -> str needs { Host } {
+    track_language_str(handle, ordinal, false)
+}
+
+/// ISO 639 language metadata of embedded subtitle track `ordinal` (empty when absent).
+pub fn sub_track_language(handle: u64, ordinal: u64) -> str needs { Host } {
+    track_language_str(handle, ordinal, true)
+}

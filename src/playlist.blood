@@ -1,0 +1,47 @@
+/// Playlist file loading (.m3u / plain one-path-per-line) and path helpers.
+namespace bloodplayer
+
+fn dir_of(path: str) -> str {
+    let slash = path.rfind("/") ?? return ""
+    if slash == 0 { return "/" }
+    path[0..slash]
+}
+
+/// Read a playlist file: one path per line, `#` comments ignored, blank lines skipped,
+/// relative entries resolved against the playlist's directory, and optional `file://` and
+/// surrounding quotes stripped.
+pub fn load_playlist_file(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new<str>()
+    if path.is_empty() { return out }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return out,
+        std.Malformed { .. } => return out,
+    }
+    let base = dir_of(path)
+    for line in text.lines() {
+        let l = line.trim()
+        if l.is_empty() || l.starts_with("#") { continue }
+        let owned = "${l}"
+        let entry: str = owned
+        if entry.starts_with("file://") { entry = "${entry[7..entry.len()]}" }
+        if entry.len() >= 2 && entry.starts_with("\"") && entry.ends_with("\"") {
+            entry = "${entry[1..entry.len() - 1]}"
+        }
+        if entry.is_empty() { continue }
+        let resolved = if entry.starts_with("/") { "${entry}" } else { join_path(base, entry) }
+        out.push(resolved)
+    }
+    out
+}
+
+/// Sidecar subtitle candidate path: replace the media extension with `.ext`.
+pub fn sibling_path(media_path: str, ext: str) -> str {
+    if media_path.contains("://") { return "" }
+    let slash = media_path.rfind("/") ?? 0
+    let dot = media_path.rfind(".") ?? 0
+    if dot > slash {
+        "${media_path[0..dot]}${ext}"
+    } else {
+        "${media_path}${ext}"
+    }
+}

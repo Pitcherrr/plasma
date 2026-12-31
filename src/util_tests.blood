@@ -1,0 +1,166 @@
+/// Unit tests for pure helpers: time/size parsing, JSON strings, formatting, CLI options.
+namespace bloodplayer
+
+test "parse_time_ns accepts seconds, milliseconds, frames, percent and relative forms" {
+    assert parse_time_ns("1.5", 30, 1, 3_000_000_000, 0) == .Some(1_500_000_000i64)
+    assert parse_time_ns("1500ms", 30, 1, 3_000_000_000, 0) == .Some(1_500_000_000i64)
+    assert parse_time_ns("f30", 30, 1, 3_000_000_000, 0) == .Some(1_000_000_000i64)
+    assert parse_time_ns("50%", 30, 1, 3_000_000_000, 0) == .Some(1_500_000_000i64)
+    assert parse_time_ns("+100ms", 30, 1, 3_000_000_000, 1_000_000_000) == .Some(1_100_000_000i64)
+    assert parse_time_ns("-500ms", 30, 1, 3_000_000_000, 1_000_000_000) == .Some(500_000_000i64)
+    assert parse_time_ns("end", 30, 1, 3_000_000_000, 0) == .Some(3_000_000_000i64)
+    assert parse_time_ns("f10", 0, 1, 0, 0) == .None
+    assert parse_time_ns("nonsense", 30, 1, 0, 0) == .None
+    assert parse_time_ns("", 30, 1, 0, 0) == .None
+}
+
+test "parse_size parses WxH and rejects malformed values" {
+    let a = parse_size("1280x720") ?? (0u64, 0u64)
+    assert a.0 == 1280 && a.1 == 720
+    assert parse_size("0x720") == .None
+    assert parse_size("1280") == .None
+    assert parse_size("axb") == .None
+}
+
+test "formatting helpers emit valid JSON numbers and strings" {
+    assert ms3_from_us(12_345) == "12.345"
+    assert ms3_from_us(5) == "0.005"
+    assert ms3_from_ns(1_500_000) == "1.500"
+    assert ms3_from_ns_i64(0i64 - 1_000_000) == "-1.000"
+    assert json_str("a\"b\\c\n") == "\"a\\\"b\\\\c\\n\""
+    assert basename("/tmp/videos/clip.mp4") == "clip.mp4"
+    assert basename("plain") == "plain"
+    assert join_path("/work", "shot.png") == "/work/shot.png"
+    assert join_path("/work", "/abs.png") == "/abs.png"
+    let bytes = std.bytes.of_str("a\nb")
+    assert has_byte(bytes.view_of(), 10)
+    assert !has_byte(bytes.view_of(), 122)
+}
+
+test "parse_options handles playback flags and rejects unknown ones" {
+    let args: Vec<str> = [
+        "play", "clip.mp4", "--paused", "--loop", "--size", "640x360",
+        "--speed", "2.5", "--threads", "frame", "--zoom", "actual", "--no-socket",
+    ]
+    let parsed = parse_options(args, 2)
+    assert parsed.ok
+    assert parsed.options.paused && parsed.options.loop_play && parsed.options.has_size
+    assert parsed.options.width == 640 && parsed.options.height == 360
+    assert parsed.options.speed == 2.5
+    assert parsed.options.threads == "frame"
+    assert parsed.options.zoom == 1
+    assert parsed.options.no_socket
+
+    let bad_args: Vec<str> = ["play", "clip.mp4", "--bogus"]
+    let bad = parse_options(bad_args, 2)
+    assert !bad.ok
+    assert !bad.error.is_empty()
+
+    let extra: Vec<str> = [
+        "play", "a.mp4", "b.mp4", "--queue", "c.mp4", "--playlist", "list.m3u",
+        "--sub", "subs.srt", "--no-subs", "--no-pitch", "--volume", "1.5",
+    ]
+    let p = parse_options(extra, 2)
+    assert p.ok
+    assert p.options.queue.len() == 2
+    assert (p.options.queue.get(0) ?? "") == "b.mp4"
+    assert (p.options.queue.get(1) ?? "") == "c.mp4"
+    assert p.options.playlist_path == "list.m3u" && p.options.sub_path == "subs.srt"
+    assert p.options.subs_off && p.options.no_pitch && p.options.volume == 1.5
+    let bad_vol: Vec<str> = ["play", "a.mp4", "--volume", "2.5"]
+    assert !parse_options(bad_vol, 2).ok
+}
+
+test "playlist path helpers derive sidecar siblings" {
+    assert sibling_path("/videos/clip.mp4", ".srt") == "/videos/clip.srt"
+    assert sibling_path("/videos/clip", ".vtt") == "/videos/clip.vtt"
+    assert sibling_path("/dir.with.dot/clip", ".srt") == "/dir.with.dot/clip.srt"
+    assert sibling_path("http://example.com/clip.mp4", ".srt") == ""
+}
+
+test "media metadata derives frame duration from the frame rate" {
+    let m = MediaMeta {
+        kind: 0, width: 1920, height: 1080, fps_num: 30, fps_den: 1, duration_ns: 3_000_000_000,
+        has_audio: false, codec_id: 27, pix_fmt: 1, bit_rate: 0, streams: 1, n_frames: 90,
+        rotation: 0, open_us: 0, decode_us: 0, frames_decoded: 0,
+    }
+    assert m.fps_valid()
+    assert m.frame_dur_ns() == 33_333_333
+    assert m.kind_name() == "video"
+    let still = MediaMeta {
+        kind: 1, width: 10, height: 10, fps_num: 0, fps_den: 1, duration_ns: 0,
+        has_audio: false, codec_id: 61, pix_fmt: 1, bit_rate: 0, streams: 1, n_frames: 0,
+        rotation: 0, open_us: 0, decode_us: 0, frames_decoded: 0,
+    }
+    assert !still.fps_valid()
+    assert still.frame_dur_ns() == 0
+    assert still.kind_name() == "image"
+    let song = MediaMeta {
+        kind: 2, width: 0, height: 0, fps_num: 0, fps_den: 1, duration_ns: 1_500_000_000,
+        has_audio: true, codec_id: 86017, pix_fmt: 0, bit_rate: 128000, streams: 1, n_frames: 0,
+        rotation: 0, open_us: 0, decode_us: 0, frames_decoded: 0,
+    }
+    assert !song.fps_valid() && song.is_audio() && song.kind_name() == "audio"
+}
+
+test "settings parse, clamp and format roundtrip" {
+    let d = default_settings()
+    assert d.ui_scale == 0.7 && d.volume == 1.0 && !d.muted && d.audio && d.auto_hide_ms == 2500
+    assert d.scaler == SCALER_CUBIC
+    assert d.zoom == 0 && d.audio_lang == LANG_ANY && d.sub_lang == LANG_AUTO
+    assert d.sub_scale == 1.0 && d.sub_pos == 0.0
+    let s = parse_settings("# comment\nui_scale=1.25\nvolume=0.40\nmuted=on\nauto_hide_ms=99999\naudio=off\nscaler=bilinear\nzoom=fill\naudio_lang=jpn\nsub_lang=eng\nsub_scale=1.4\nsub_pos=35\nunknown=x\n")
+    assert s.ui_scale == 1.25
+    assert s.volume == 0.4
+    assert s.muted
+    assert s.auto_hide_ms == 10000
+    assert !s.audio
+    let text = settings_text(s)
+    assert text.contains("ui_scale=1.25")
+    assert text.contains("volume=0.40")
+    assert text.contains("auto_hide_ms=10000")
+    assert text.contains("audio=0")
+    assert text.contains("muted=1")
+    assert text.contains("scaler=bilinear")
+    assert text.contains("zoom=fill")
+    assert text.contains("audio_lang=jpn") && text.contains("sub_lang=eng")
+    assert text.contains("sub_scale=1.40") && text.contains("sub_pos=35.00")
+    let r = parse_settings(text)
+    assert r.ui_scale == 1.25 && r.volume == 0.4 && r.auto_hide_ms == 10000 && !r.audio && r.muted
+    assert r.scaler == SCALER_BILINEAR
+    assert r.zoom == 2 && r.audio_lang == LANG_JPN && r.sub_lang == LANG_ENG
+    assert r.sub_scale == 1.4 && r.sub_pos == 35.0
+    let boost = parse_settings("volume=1.8")
+    assert boost.volume == 1.8
+    let bad = parse_settings("ui_scale=9\nvolume=2.5\naudio=maybe\nmuted=maybe\nauto_hide_ms=1\nscaler=wat")
+    assert bad.ui_scale == 0.7 && bad.volume == 1.0 && bad.audio && !bad.muted && bad.auto_hide_ms == 500
+    assert bad.scaler == SCALER_CUBIC
+    let bad2 = parse_settings("zoom=wat\naudio_lang=xx\nsub_lang=??\nsub_scale=9\nsub_pos=200")
+    assert bad2.zoom == 0 && bad2.audio_lang == LANG_ANY && bad2.sub_lang == LANG_AUTO
+    assert bad2.sub_scale == 1.0 && bad2.sub_pos == 0.0
+    assert lang_code("eng") == .Some(LANG_ENG)
+    assert lang_code("JPN") == .Some(LANG_JPN)
+    assert lang_code("xx") == .None
+    assert lang_name(LANG_OFF) == "off" && lang_name(LANG_ENG) == "eng"
+    assert audio_lang_cycle(LANG_ANY, 1) == LANG_ENG
+    assert audio_lang_cycle(LANG_ANY, -1) == LANG_CHI
+    assert sub_lang_cycle(LANG_AUTO, 1) == LANG_OFF
+    assert sub_lang_cycle(LANG_OFF, -1) == LANG_AUTO
+    assert zoom_cycle(0, 1) == 2 && zoom_cycle(2, 1) == 1 && zoom_cycle(1, 1) == 0
+    let args: Vec<str> = ["play", "clip.mp4", "--config", "/tmp/bp.conf", "--volume", "0.4", "--no-audio", "--scaler", "bilinear"]
+    let sp = parse_options(args, 2)
+    assert sp.ok && sp.options.scaler == "bilinear"
+    assert scaler_code("cubic") == .Some(SCALER_CUBIC)
+    assert scaler_code("bilinear") == .Some(SCALER_BILINEAR)
+    assert scaler_code("wat") == .None
+    assert scaler_name(SCALER_CUBIC) == "cubic"
+    let src = scaler_shader_source()
+    assert src.contains("bp_cubic") && src.contains("u_quality") && src.contains("texelFetch")
+    let args: Vec<str> = ["play", "clip.mp4", "--config", "/tmp/bp.conf", "--volume", "0.4", "--no-audio"]
+    let parsed = parse_options(args, 2)
+    assert parsed.ok && parsed.options.config_path == "/tmp/bp.conf"
+    assert parsed.options.volume_set && parsed.options.volume == 0.4 && parsed.options.no_audio
+    let zargs: Vec<str> = ["play", "clip.mp4", "--zoom", "fill"]
+    let zp = parse_options(zargs, 2)
+    assert zp.ok && zp.options.zoom == 2 && zp.options.zoom_set
+}

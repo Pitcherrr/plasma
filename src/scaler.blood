@@ -1,0 +1,116 @@
+/// GPU quality scaler policy + GLSL shader source, owned by Blood and handed to the C GPU
+/// host via Host.gpu_set_scaler. Bilinear is the fast path; cubic is Catmull-Rom 4x4
+/// (bicubic) with a 4x4 stratified prefilter when downscaling by more than 2x.
+namespace bloodplayer
+
+pub const SCALER_BILINEAR: u64 = 0
+pub const SCALER_CUBIC: u64 = 1
+
+/// Parse a scaler name (`bilinear`/`fast`, `cubic`/`bicubic`/`quality`).
+pub fn scaler_code(name: str) -> Option<u64> {
+    match name.trim() {
+        "bilinear" | "fast" => .Some(SCALER_BILINEAR),
+        "cubic" | "bicubic" | "quality" => .Some(SCALER_CUBIC),
+        _ => .None,
+    }
+}
+
+pub fn scaler_name(code: u64) -> str {
+    if code == SCALER_CUBIC { "cubic" } else { "bilinear" }
+}
+
+/// The complete GLES3 fragment shader for the GPU presenter. C compiles/links it on
+/// gpu_init (or rebuilds when `ctl scaler` changes mode). Uniform `u_quality` selects the
+/// fast bilinear taps or the cubic + prefilter taps at draw time.
+pub fn scaler_shader_source() -> str {
+    let out = "#version 300 es\n"
+    out.push("precision highp float;\n")
+    out.push("in vec2 v_uv;\n")
+    out.push("out vec4 out_color;\n")
+    out.push("uniform sampler2D u_ty;\n")
+    out.push("uniform sampler2D u_tuv;\n")
+    out.push("uniform sampler2D u_tv;\n")
+    out.push("uniform int u_nv12;\n")
+    out.push("uniform int u_rgb;\n")
+    out.push("uniform vec4 u_rect;\n")
+    out.push("uniform float u_yoff;\n")
+    out.push("uniform float u_yscale;\n")
+    out.push("uniform float u_rv;\n")
+    out.push("uniform float u_gu;\n")
+    out.push("uniform float u_gv;\n")
+    out.push("uniform float u_bu;\n")
+    out.push("uniform int u_ui_on;\n")
+    out.push("uniform float u_ui_frac;\n")
+    out.push("uniform sampler2D u_ui;\n")
+    out.push("uniform int u_quality;\n")
+    out.push("uniform vec2 u_ty_size;\n")
+    // Catmull-Rom 4x4 bicubic sampling with edge clamping.
+    out.push("vec4 bp_cubic(sampler2D tex, vec2 uv, vec2 tsize) {\n")
+    out.push("  vec2 p = uv * tsize - 0.5;\n")
+    out.push("  vec2 base = floor(p);\n")
+    out.push("  vec2 f = p - base;\n")
+    out.push("  float fx2 = f.x * f.x; float fx3 = fx2 * f.x;\n")
+    out.push("  vec4 wx = vec4(-0.5 * fx3 + fx2 - 0.5 * f.x, 1.5 * fx3 - 2.5 * fx2 + 1.0, -1.5 * fx3 + 2.0 * fx2 + 0.5 * f.x, 0.5 * fx3 - 0.5 * fx2);\n")
+    out.push("  float fy2 = f.y * f.y; float fy3 = fy2 * f.y;\n")
+    out.push("  vec4 wy = vec4(-0.5 * fy3 + fy2 - 0.5 * f.y, 1.5 * fy3 - 2.5 * fy2 + 1.0, -1.5 * fy3 + 2.0 * fy2 + 0.5 * f.y, 0.5 * fy3 - 0.5 * fy2);\n")
+    out.push("  ivec2 mx = ivec2(max(int(tsize.x) - 1, 0), max(int(tsize.y) - 1, 0));\n")
+    out.push("  vec4 sum = vec4(0.0);\n")
+    out.push("  for (int y = 0; y < 4; y++) {\n")
+    out.push("    int iy = clamp(int(base.y) + y - 1, 0, mx.y);\n")
+    out.push("    for (int x = 0; x < 4; x++) {\n")
+    out.push("      int ix = clamp(int(base.x) + x - 1, 0, mx.x);\n")
+    out.push("      sum += texelFetch(tex, ivec2(ix, iy), 0) * (wx[x] * wy[y]);\n")
+    out.push("    }\n")
+    out.push("  }\n")
+    out.push("  return sum;\n")
+    out.push("}\n")
+    // Quality plane sampler: box prefilter for >2x downscale, cubic otherwise.
+    out.push("vec4 bp_plane(sampler2D tex, vec2 uv, vec2 tsize) {\n")
+    out.push("  vec2 footprint = fwidth(uv) * tsize;\n")
+    out.push("  if (max(footprint.x, footprint.y) > 2.0) {\n")
+    out.push("    vec2 rad = fwidth(uv) * 0.5;\n")
+    out.push("    vec4 acc = vec4(0.0);\n")
+    out.push("    for (int y = 0; y < 4; y++) {\n")
+    out.push("      for (int x = 0; x < 4; x++) {\n")
+    out.push("        vec2 o = (vec2(float(x), float(y)) + 0.5) * (2.0 * rad / 4.0) - rad;\n")
+    out.push("        acc += texture(tex, uv + o);\n")
+    out.push("      }\n")
+    out.push("    }\n")
+    out.push("    return acc * (1.0 / 16.0);\n")
+    out.push("  }\n")
+    out.push("  return bp_cubic(tex, uv, tsize);\n")
+    out.push("}\n")
+    out.push("vec4 bp_sample(sampler2D tex, vec2 uv, vec2 tsize) {\n")
+    out.push("  if (u_quality == 0) return texture(tex, uv);\n")
+    out.push("  return bp_plane(tex, uv, tsize);\n")
+    out.push("}\n")
+    out.push("void main() {\n")
+    out.push("  vec3 rgb = vec3(0.0);\n")
+    out.push("  if (v_uv.x >= u_rect.x && v_uv.x <= u_rect.z && v_uv.y >= u_rect.y && v_uv.y <= u_rect.w) {\n")
+    out.push("    vec2 uv = vec2((v_uv.x - u_rect.x) / max(u_rect.z - u_rect.x, 1e-6),\n")
+    out.push("                   (v_uv.y - u_rect.y) / max(u_rect.w - u_rect.y, 1e-6));\n")
+    out.push("    vec2 csize = vec2(max(ceil(u_ty_size.x * 0.5), 1.0), max(ceil(u_ty_size.y * 0.5), 1.0));\n")
+    out.push("    if (u_rgb != 0) {\n")
+    out.push("      rgb = bp_sample(u_ty, uv, u_ty_size).rgb;\n")
+    out.push("    } else {\n")
+    out.push("      float yy = (bp_sample(u_ty, uv, u_ty_size).r - u_yoff) * u_yscale;\n")
+    out.push("      float uu; float vv;\n")
+    out.push("      if (u_nv12 != 0) {\n")
+    out.push("        vec2 c = bp_sample(u_tuv, uv, csize).rg - 0.5;\n")
+    out.push("        uu = c.x; vv = c.y;\n")
+    out.push("      } else {\n")
+    out.push("        uu = bp_sample(u_tuv, uv, csize).r - 0.5;\n")
+    out.push("        vv = bp_sample(u_tv, uv, csize).r - 0.5;\n")
+    out.push("      }\n")
+    out.push("      rgb = vec3(yy + u_rv * vv, yy - u_gu * uu - u_gv * vv, yy + u_bu * uu);\n")
+    out.push("    }\n")
+    out.push("  }\n")
+    out.push("  if (u_ui_on != 0 && v_uv.y > 1.0 - u_ui_frac) {\n")
+    out.push("    vec2 uuv = vec2(v_uv.x, (v_uv.y - (1.0 - u_ui_frac)) / u_ui_frac);\n")
+    out.push("    vec4 ui = texture(u_ui, uuv);\n")
+    out.push("    rgb = ui.rgb + rgb * (1.0 - ui.a);\n")
+    out.push("  }\n")
+    out.push("  out_color = vec4(clamp(rgb, 0.0, 1.0), 1.0);\n")
+    out.push("}\n")
+    out
+}

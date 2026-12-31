@@ -1,0 +1,369 @@
+/// Time-to-first-frame benchmark harness: warm in-process runs with stage breakdown and
+/// cold spawned runs that include loader/process startup and compositor presentation.
+namespace bloodplayer
+
+@derive(Copy)
+struct BenchRow {
+    wall_us: u64
+    commit_us: u64
+    presented_us: u64
+    first_frame_us: u64
+    window_ready_us: u64
+    prefetch_at_us: u64
+    prefetch_us: u64
+    window_open_us: u64
+    present_us: u64
+}
+
+struct BenchOptions {
+    path: str
+    spawn_runs: u64
+    warm_runs: u64
+    has_size: bool
+    width: u64
+    height: u64
+    threads: str
+    hw: str
+    slow: bool
+    zoom: u64
+}
+
+struct ParsedBench {
+    ok: bool
+    error: str
+    o: BenchOptions
+}
+
+fn bench_bad(move o: BenchOptions, message: str) -> ParsedBench {
+    ParsedBench { ok: false, error: message.clone(), o }
+}
+
+fn parse_bench_options(args: Vec<str>) -> ParsedBench {
+    let o = BenchOptions {
+        path: "",
+        spawn_runs: 1,
+        warm_runs: 2,
+        has_size: false,
+        width: 0,
+        height: 0,
+        threads: "auto",
+        hw: "none",
+        slow: false,
+        zoom: 0,
+    }
+    let i: u64 = 2
+    while i < args.len() {
+        let a = args[i]
+        if a == "--repeat" && i + 1 < args.len() {
+            o.spawn_runs = std.num.parse_u64(args[i + 1]) ?? return bench_bad(move o, "bad --repeat")
+            i += 2
+        } else if a == "--spawn" && i + 1 < args.len() {
+            o.spawn_runs = std.num.parse_u64(args[i + 1]) ?? return bench_bad(move o, "bad --spawn")
+            i += 2
+        } else if a == "--warm" && i + 1 < args.len() {
+            o.warm_runs = std.num.parse_u64(args[i + 1]) ?? return bench_bad(move o, "bad --warm")
+            i += 2
+        } else if a == "--size" && i + 1 < args.len() {
+            let sz = match parse_size(args[i + 1]) {
+                .Some(v) => v,
+                .None => return bench_bad(move o, "bad --size"),
+            }
+            o.has_size = true
+            o.width = sz.0
+            o.height = sz.1
+            i += 2
+        } else if a == "--threads" && i + 1 < args.len() {
+            o.threads = args[i + 1].clone()
+            i += 2
+        } else if a == "--hw" && i + 1 < args.len() {
+            let mode = args[i + 1]
+            if mode != "none" && mode != "vaapi" && mode != "nvdec" && mode != "cuda" && mode != "auto" {
+                return bench_bad(move o, "bad --hw '$mode' (want none|vaapi|nvdec|auto)")
+            }
+            o.hw = mode.clone()
+            i += 2
+        } else if a == "--slow-open" {
+            o.slow = true
+            i += 1
+        } else if a == "--zoom" && i + 1 < args.len() {
+            if args[i + 1] == "actual" || args[i + 1] == "1" { o.zoom = 1 } else { o.zoom = 0 }
+            i += 2
+        } else if a == "--json" {
+            i += 1
+        } else {
+            return bench_bad(move o, "unknown bench option '$a'")
+        }
+    }
+    ParsedBench { ok: true, error: "", o }
+}
+
+fn row_value(r: BenchRow, which: u64) -> u64 {
+    match which {
+        0 => r.wall_us,
+        1 => r.commit_us,
+        2 => r.presented_us,
+        3 => r.first_frame_us,
+        _ => 0,
+    }
+}
+
+fn summary_json(rows: Vec<BenchRow>, which: u64) -> str {
+    let vals = Vec.new<u64>()
+    for r in rows {
+        let v = row_value(r, which)
+        if v > 0 { vals.push(v) }
+    }
+    if vals.len() == 0 { return "null" }
+    vals.sort()
+    let n = vals.len()
+    let min = vals[0]
+    let max = vals[n - 1]
+    let med = vals[n / 2]
+    let sum = 0
+    for v in vals { sum += v }
+    let mean = sum / n
+    "{\"min_ms\":${ms3_from_us(min)},\"median_ms\":${ms3_from_us(med)},\"mean_ms\":${ms3_from_us(mean)},\"max_ms\":${ms3_from_us(max)},\"n\":${n}}"
+}
+
+fn row_json(index: u64, r: BenchRow) -> str {
+    let out = "{\"index\":${index}"
+    out.push(",\"wall_ms\":${if r.wall_us == 0 { "null" } else { ms3_from_us(r.wall_us) }}")
+    out.push(",\"ttff_commit_ms\":${if r.commit_us == 0 { "null" } else { ms3_from_us(r.commit_us) }}")
+    out.push(",\"ttff_presented_ms\":${if r.presented_us == 0 { "null" } else { ms3_from_us(r.presented_us) }}")
+    out.push(",\"first_frame_ms\":${if r.first_frame_us == 0 { "null" } else { ms3_from_us(r.first_frame_us) }}")
+    out.push(",\"window_ready_ms\":${if r.window_ready_us == 0 { "null" } else { ms3_from_us(r.window_ready_us) }}")
+    out.push(",\"prefetch_at_ms\":${if r.prefetch_at_us == 0 { "null" } else { ms3_from_us(r.prefetch_at_us) }}")
+    out.push(",\"prefetch_ms\":${if r.prefetch_us == 0 { "null" } else { ms3_from_us(r.prefetch_us) }}")
+    out.push(",\"window_open_ms\":${if r.window_open_us == 0 { "null" } else { ms3_from_us(r.window_open_us) }}")
+    out.push(",\"present_ms\":${if r.present_us == 0 { "null" } else { ms3_from_us(r.present_us) }}")
+    out.push("}")
+    out
+}
+
+fn find_u64(text: str, needle: str) -> Option<u64> {
+    let pos = text.find(needle) ?? return .None
+    let start = pos + needle.len()
+    let end = start
+    while end < text.len() {
+        let c = text.byte(end)
+        if c == 44 || c == 125 || c == 10 { break }
+        end += 1
+    }
+    let tok = text[start..end].trim()
+    if tok.is_empty() || tok == "null" { return .None }
+    let v = std.num.parse_u64(tok) ?? return .None
+    .Some(v)
+}
+
+/// One in-process open/present cycle; timings are relative to the start of this run.
+fn bench_warm_once(path: str, flags: u64, o: BenchOptions) -> (bool, str, BenchRow) needs { Host } {
+    let t0 = Host.now_ns()
+    let have_probe = false
+    let pm = MediaMeta {
+        kind: 0, width: 0, height: 0, fps_num: 0, fps_den: 1, duration_ns: 0, has_audio: false,
+        codec_id: 0, pix_fmt: 0, bit_rate: 0, streams: 0, n_frames: 0, rotation: 0,
+        open_us: 0, decode_us: 0, frames_decoded: 0,
+    }
+    if !o.has_size {
+        match probe(path, flags) {
+            .Some(m) => {
+                pm = m
+                have_probe = true
+            },
+            .None => {}
+        }
+    }
+    let w = if o.has_size { o.width } else if have_probe { if pm.width > 7680 { 7680 } else if pm.width < 64 { 64 } else { pm.width } } else { 1280 }
+    let h = if o.has_size { o.height } else if have_probe { if pm.height > 4320 { 4320 } else if pm.height < 64 { 64 } else { pm.height } } else { 720 }
+    let empty = BenchRow {
+        wall_us: 0, commit_us: 0, presented_us: 0, first_frame_us: 0, window_ready_us: 0,
+        prefetch_at_us: 0, prefetch_us: 0, window_open_us: 0, present_us: 0,
+    }
+    let token = Host.media_prefetch(path, flags, 0)
+    if token == 0 { return (false, "open failed: ${host_error()}", empty) }
+    let prefetch_at = Host.now_ns()
+    let w0 = Host.now_ns()
+    if Host.window_open("bloodplayer bench", w, h, if o.has_size { 0 } else { 2 }) != 0 {
+        let err = host_error()
+        let th = Host.media_join(token)
+        if th != 0 { let _ = Host.media_close(th) }
+        return (false, "window open failed: $err", empty)
+    }
+    let w1 = Host.now_ns()
+    let handle = Host.media_join(token)
+    let frame_ready = Host.now_ns()
+    if handle == 0 {
+        let err = host_error()
+        let _ = Host.window_close()
+        return (false, "media open failed: $err", empty)
+    }
+    let p0 = Host.now_ns()
+    let (ok, ww, wh, x, y, dw, dh, commit_age, sws_us) = present_now(handle, o.zoom, UiInfo {
+        playing: false, pos_ns: 0, duration_ns: 0, speed: 1.0, ui_scale: 0.7,
+        volume_milli: 1000, auto_hide_ms: 2500, audio_on: false, saved: false, muted: false,
+        live: false, audio_only: false, scaler: 1, zoom: 0, sub_scale_pct: 100, sub_pos_pct: 0,
+        audio_lang: 2, sub_lang: 0,
+    })
+    let p1 = Host.now_ns()
+    let _ = (ww, wh, x, y, dw, dh, sws_us)
+    if !ok {
+        let err = host_error()
+        let _ = Host.media_close(handle)
+        let _ = Host.window_close()
+        return (false, "present failed: $err", empty)
+    }
+    let commit_abs = Host.boot_ns() + commit_age
+    let presented_abs: u64 = 0
+    let deadline: u64 = Host.now_ns() + 200_000_000
+    let done = false
+    while !done && Host.now_ns() < deadline {
+        let quota = true
+        while quota {
+            let evbuf: buf<u64> = std.buf.filled<u64>(3, 0)
+            let fields = std.buf.slice_mut<u64>(mut evbuf, 0, 3)
+            let ev = Host.window_event(mut fields)
+            if ev == 0 { break }
+            if ev == 5 && presented_abs == 0 {
+                presented_abs = Host.boot_ns() + evbuf.get(0)
+                done = true
+            }
+        }
+        if !done { let _ = Host.window_poll(-1, 1) }
+    }
+    let _ = Host.media_close(handle)
+    let _ = Host.window_close()
+    let row = BenchRow {
+        wall_us: if presented_abs != 0 { (presented_abs - t0) / 1000 } else { (commit_abs - t0) / 1000 },
+        commit_us: (commit_abs - t0) / 1000,
+        presented_us: if presented_abs != 0 { (presented_abs - t0) / 1000 } else { 0 },
+        first_frame_us: (frame_ready - t0) / 1000,
+        window_ready_us: (w1 - t0) / 1000,
+        prefetch_at_us: (prefetch_at - t0) / 1000,
+        prefetch_us: (frame_ready - prefetch_at) / 1000,
+        window_open_us: (w1 - w0) / 1000,
+        present_us: (p1 - p0) / 1000,
+    }
+    (true, "", row)
+}
+
+/// One cold run in a freshly spawned process (loader + Blood init + wayland + decode).
+fn bench_spawn_once(self_path: str, o: BenchOptions) -> (bool, str, BenchRow) needs { Host, std.sys.Process } {
+    let empty = BenchRow {
+        wall_us: 0, commit_us: 0, presented_us: 0, first_frame_us: 0, window_ready_us: 0,
+        prefetch_at_us: 0, prefetch_us: 0, window_open_us: 0, present_us: 0,
+    }
+    let cmd = std.sys.command(self_path)
+    std.sys.arg(mut cmd, "play")
+    std.sys.arg(mut cmd, o.path)
+    std.sys.arg(mut cmd, "--once")
+    std.sys.arg(mut cmd, "--no-socket")
+    std.sys.arg(mut cmd, "--threads")
+    std.sys.arg(mut cmd, o.threads)
+    std.sys.arg(mut cmd, "--hw")
+    std.sys.arg(mut cmd, o.hw)
+    if o.slow { std.sys.arg(mut cmd, "--slow-open") }
+    if o.has_size {
+        std.sys.arg(mut cmd, "--size")
+        std.sys.arg(mut cmd, "${o.width}x${o.height}")
+    }
+    if o.zoom == 1 { std.sys.arg(mut cmd, "--zoom"); std.sys.arg(mut cmd, "actual") }
+    let t0 = Host.now_ns()
+    let out = std.sys.Process.run_status(cmd) ?? std.sys.Output {
+        status: std.sys.Exit.Code { code: 1 }, stdout: "", stderr: "", timed_out: false, elapsed_ms: 0,
+    }
+    let t1 = Host.now_ns()
+    let wall_us = (t1 - t0) / 1000
+    if out.stdout.is_empty() {
+        return (false, "spawned player produced no output", empty)
+    }
+    let commit_us = find_u64(out.stdout, "\"ttff_commit_us\":") ?? 0
+    let presented_us = find_u64(out.stdout, "\"ttff_presented_us\":") ?? 0
+    let first_frame_us = find_u64(out.stdout, "\"first_frame_us\":") ?? 0
+    let window_ready_us = find_u64(out.stdout, "\"window_ready_us\":") ?? 0
+    let prefetch_at_us = find_u64(out.stdout, "\"prefetch_at_us\":") ?? 0
+    if commit_us == 0 {
+        let detail = out.stdout.trim()
+        if detail.is_empty() {
+            return (false, "spawned player failed: ${out.stderr.trim()}", empty)
+        }
+        return (false, "spawned player failed: $detail", empty)
+    }
+    let row = BenchRow {
+        wall_us,
+        commit_us,
+        presented_us,
+        first_frame_us,
+        window_ready_us,
+        prefetch_at_us,
+        prefetch_us: if first_frame_us > prefetch_at_us { first_frame_us - prefetch_at_us } else { 0 },
+        window_open_us: 0,
+        present_us: 0,
+    }
+    (true, "", row)
+}
+
+fn rows_json(rows: Vec<BenchRow>) -> str {
+    let out = "["
+    let i: u64 = 0
+    for r in rows {
+        if i > 0 { out.push(",") }
+        out.push(row_json(i, r))
+        i += 1
+    }
+    out.push("]")
+    out
+}
+
+fn rows_summary_json(rows: Vec<BenchRow>) -> str {
+    "{\"wall_ms\":${summary_json(rows, 0)},\"ttff_commit_ms\":${summary_json(rows, 1)},\"ttff_presented_ms\":${summary_json(rows, 2)},\"first_frame_ms\":${summary_json(rows, 3)}}"
+}
+
+pub fn run_bench(args: Vec<str>) -> u8 needs { Host, std.sys.Stdio, std.sys.Process } {
+    if args.len() < 2 { return fail_json("usage: bloodplayer bench <path> [--repeat N] [--warm N] [--size WxH] [--threads MODE] [--slow-open]") }
+    let parsed = parse_bench_options(args)
+    if !parsed.ok { return fail_json("${parsed.error}") }
+    let o = parsed.o
+    o.path = args[1].clone()
+    let flags = open_flags_hw(o.threads, o.slow, o.hw)
+    let spawn_rows = Vec.new<BenchRow>()
+    let spawn_ok = true
+    let spawn_err = ""
+    if o.spawn_runs > 0 {
+        let self_path = std.sys.Process.self_path() ?? "/proc/self/exe"
+        let i: u64 = 0
+        while i < o.spawn_runs && spawn_ok {
+            let (ok, err, row) = bench_spawn_once(self_path, o)
+            if !ok {
+                spawn_ok = false
+                spawn_err = err
+            } else {
+                spawn_rows.push(row)
+            }
+            i += 1
+        }
+    }
+    let warm_rows = Vec.new<BenchRow>()
+    let warm_ok = true
+    let warm_err = ""
+    if spawn_ok && o.warm_runs > 0 {
+        let i: u64 = 0
+        while i < o.warm_runs && warm_ok {
+            let (ok, err, row) = bench_warm_once(o.path, flags, o)
+            if !ok {
+                warm_ok = false
+                warm_err = err
+            } else {
+                warm_rows.push(row)
+            }
+            i += 1
+        }
+    }
+    if !spawn_ok { return fail_json("bench failed: $spawn_err") }
+    if !warm_ok { return fail_json("bench failed: $warm_err") }
+    let out = "{\"ok\":true,\"path\":${json_str(o.path)},\"threads\":${json_str(o.threads)},\"hw\":${json_str(o.hw)},\"slow_open\":${bool_str(o.slow)},\"size\":${if o.has_size { json_str("${o.width}x${o.height}") } else { json_str("native") }}"
+    out.push(",\"cold\":{\"runs\":${rows_json(spawn_rows)},\"summary\":${rows_summary_json(spawn_rows)}}")
+    out.push(",\"warm\":{\"runs\":${rows_json(warm_rows)},\"summary\":${rows_summary_json(warm_rows)}}")
+    out.push("}")
+    let _ = write_line(out)
+    0
+}

@@ -1,0 +1,214 @@
+/// `bloodplayer`: a native Wayland video player and image displayer.
+namespace bloodplayer.cli
+
+pub fn main() -> u8 {
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, bloodplayer.Host } {
+        run()
+    }
+}
+
+fn run() -> u8 needs { bloodplayer.Host, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let args = std.os.args()
+    if args.len() < 1 { return usage() }
+    let cmd = args[0]
+    match cmd {
+        "play" => cmd_play(args),
+        "image" => cmd_play(args),
+        "probe" => cmd_probe(args),
+        "frame" => cmd_frame(args),
+        "bench" => bloodplayer.run_bench(args),
+        "ctl" => cmd_ctl(args),
+        "version" => version_cmd(),
+        "--version" => version_cmd(),
+        "-V" => version_cmd(),
+        "capabilities" => capabilities(),
+        "help" => usage(),
+        "--help" => usage(),
+        "-h" => usage(),
+        _ => bloodplayer.fail_json("unknown command '$cmd' (run 'bloodplayer help')"),
+    }
+}
+
+fn version_cmd() -> u8 needs { std.sys.Stdio } {
+    let _ = bloodplayer.write_line("{\"ok\":true,\"name\":\"bloodplayer\",\"version\":\"${bloodplayer.APP_VERSION}\",\"backend\":\"wayland-shm+dmabuf+ffmpeg\"}")
+    0
+}
+
+fn capabilities() -> u8 needs { bloodplayer.Host, std.sys.Stdio } {
+    let pid = bloodplayer.Host.pid()
+    let _ = bloodplayer.write_line("{\"ok\":true,\"version\":\"${bloodplayer.APP_VERSION}\",\"platform\":\"linux-wayland\",\"flavors\":[\"core\",\"full\"],\"presentation\":\"wl_shm,linux-dmabuf,egl-gles3,xdg-shell,wl_data_device,wp_presentation,cursor-shape\",\"media\":\"ffmpeg\",\"hw\":[\"vaapi\",\"nvdec\"],\"images\":[\"png\",\"jpeg\",\"webp\",\"bmp\",\"tiff\",\"gif\",\"apng\"],\"video\":[\"h264\",\"hevc\",\"av1\",\"vp9\",\"vp8\",\"mpeg4\",\"mpeg2\"],\"audio\":{\"backend\":\"pulseaudio-pipewire\",\"codecs\":[\"aac\",\"mp3\",\"opus\",\"vorbis\",\"flac\",\"alac\",\"ac3\",\"eac3\",\"dts\",\"pcm\"],\"tracks\":true,\"volume_max\":2.0,\"pitch_preserve\":\"wsola\"},\"subtitles\":{\"sidecar\":[\"srt\",\"vtt\",\"ass\",\"ssa\"],\"embedded\":[\"subrip\",\"ass\",\"ssa\",\"webvtt\",\"mov_text\"],\"styled_ass\":\"full+libass\",\"bitmap\":true},\"features\":[\"audio_only\",\"playlist\",\"repeat_shuffle\",\"chapters\",\"pitch_preserve\",\"volume_boost\",\"wheel\",\"drag_drop\",\"context_menu\",\"network\",\"recovery\",\"quality_scaler\",\"cover_art\"],\"settings\":{\"file\":\"xdg:bloodplayer/config\",\"keys\":[\"ui_scale\",\"volume\",\"muted\",\"audio\",\"auto_hide_ms\",\"scaler\",\"zoom\",\"audio_lang\",\"sub_lang\",\"sub_scale\",\"sub_pos\"]},\"control\":\"unix-json\",\"pid\":${pid}}")
+    0
+}
+
+fn usage() -> u8 needs { std.sys.Stdio } {
+    let text = "bloodplayer: native Wayland video player and image displayer (agent-first)\n\nusage:\n  bloodplayer play <path> [options]     open a window and play (video or image)\n  bloodplayer image <path> [options]    display an image (same engine as play)\n  bloodplayer probe <path>              print media metadata as JSON\n  bloodplayer frame <path> --at <time> --out <file.png>\n                                        decode one exact frame to PNG (headless)\n  bloodplayer bench <path> [--repeat N] measure time to first frame and presentation\n  bloodplayer ctl <socket> <command> [args...]\n                                        send a control command to a running session\n  bloodplayer capabilities               print supported backends and formats\n  bloodplayer version                    print version as JSON\n  bloodplayer help                       this text\n\nplay/image options:\n  --size WxH            initial window size (default: media native size)\n  --socket PATH         control socket path (default: $$XDG_RUNTIME_DIR/bloodplayer-<pid>.sock)\n  --no-socket           do not listen for control commands\n  --paused              open on the first frame, paused\n  --start-at TIME       start at TIME (seconds, ms, fN, 50%)\n  --loop                loop playback at end of stream\n  --speed X             playback speed multiplier (default 1.0)\n  --fullscreen          open fullscreen\n  --zoom fit|fill|actual fit window (default), stretch to fill, or 1:1 pixels\n  --present shm|dmabuf  presentation backend: shm (default, lowest TTFF) or dmabuf (GPU/zero-copy)\n  --gpu                 alias for --present dmabuf\n  --threads MODE        decode threads: auto (default: fast first frame, frame threads for playback), single, slice, frame\n  --hw MODE             hardware decode: none (default on shm; auto on dmabuf), vaapi, nvdec, auto (autodetect display GPU API)\n  --slow-open           disable time-to-first-frame probe tuning\n  --once                wait for first presentation feedback, print JSON, exit\n  --headless            no window (decode + control only)\n  --events              stream JSONL events (ready, presented, eof, closed)\n  --auto-exit-ms N      exit automatically after N milliseconds\n  --title TEXT          window title\n  --no-audio            mute / do not open the audio output (for benchmarks, silent runs)\n  --volume X            audio volume 0..2 (default from config, built-in 1.0; >1 boosts)\n  --config PATH         settings file (default $$BLOODPLAYER_CONFIG or $$XDG_CONFIG_HOME/bloodplayer/config)\n  --queue PATH          append a file to the playlist/queue (also: extra positional paths)\n  --playlist FILE       load a playlist (one path per line, .m3u comments ignored)\n  --sub FILE            load an external SRT/WebVTT subtitle file (auto-detects sidecar)\n  --no-subs             disable subtitles\n  --no-pitch            pitch-shift audio with speed instead of pitch-preserving stretch\n  --scaler bilinear|cubic GPU scaler quality (default cubic; dmabuf presentation)\n  --sub-scale X         subtitle size 0.5..2.5 (session override)\n  --sub-pos N           raise subtitles 0..100 (session override)\n  --audio-lang CODE     preferred audio language: any or a 3-letter code\n  --sub-lang MODE       subtitle preference: auto|off|any|3-letter code\n\ncontrol commands:\n  state | info | play | pause | toggle | seek <time> | step [N] | back [N]\n  speed <x> | volume <0..2> | mute <on|off|toggle> | audio_track <n|next|prev>\n  sub <on|off|path|embedded N|next> | sub_scale <0.5..2.5> | sub_pos <0..100>\n  sub_lang <auto|off|any|code|next|prev> | audio_lang <any|code|next|prev>\n  playback: repeat <off|one|all|toggle> | shuffle <on|off|toggle> | chapter <N|next|prev>\n  playlist | queue <path> | track <n|next|prev> | playlist <add|remove|clear|goto>\n  ui_scale <0.5..1.5> | auto_hide <500..10000> | scaler <bilinear|cubic|toggle>\n  audio <on|off|toggle> | settings <open|close|toggle> | loop <on|off|toggle>\n  zoom <fit|fill|actual> | resize <WxH> | fullscreen <on|off|toggle> | context [x y|close]\n  frame <out.png>\n  events <on|off|toggle> | ping | quit\n\nkeys: space play/pause, left/right seek 5s, comma/period step, home/end, f fullscreen,\n      n next track, b previous track, a audio track, c subtitles, m mute, [ ] volume,\n      z cycle zoom fit/fill/actual, PageUp/PageDown chapter, q/esc quit\n      1 fit, 2 actual, r restart\nmouse: left click video/play = play/pause, drag timeline = scrub, wheel = volume,\n      shift+wheel = seek 5s, hover speaker = vertical blood volume flyout (0-200%),\n      right click = compact context menu, click speed stamp = 0.25x..4x, sliders stamp\n      = settings (UI size, volume, auto-hide, scaler, zoom, subtitles, languages; saved)\n      drag and drop a media file onto the window to open it"
+    let _ = bloodplayer.write_line(text)
+    0
+}
+
+fn cmd_play(args: Vec<str>) -> u8 needs { bloodplayer.Host, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if args.len() < 2 { return bloodplayer.fail_json("usage: bloodplayer play <path> [options]") }
+    let parsed = bloodplayer.parse_options(args, 2)
+    if !parsed.ok { return bloodplayer.fail_json("${parsed.error}") }
+    let options = parsed.options
+    options.path = args[1].clone()
+    bloodplayer.run_session(move options)
+}
+
+fn cmd_probe(args: Vec<str>) -> u8 needs { bloodplayer.Host, std.sys.Stdio } {
+    if args.len() < 2 { return bloodplayer.fail_json("usage: bloodplayer probe <path>") }
+    let threads = "single"
+    let hw = "none"
+    let slow = false
+    let i: u64 = 2
+    while i < args.len() {
+        let a = args[i]
+        if a == "--threads" && i + 1 < args.len() {
+            threads = args[i + 1].clone()
+            i += 2
+        } else if a == "--hw" && i + 1 < args.len() {
+            hw = args[i + 1].clone()
+            i += 2
+        } else if a == "--slow-open" {
+            slow = true
+            i += 1
+        } else {
+            return bloodplayer.fail_json("unknown option '$a'")
+        }
+    }
+    let t0 = bloodplayer.Host.now_ns()
+    let flags = bloodplayer.open_flags_hw(threads, slow, hw) | bloodplayer.OPEN_FULL_INFO
+    let meta = match bloodplayer.probe(args[1], flags) {
+        .Some(m) => m,
+        .None => return bloodplayer.fail_json("probe failed: ${bloodplayer.host_error()}"),
+    }
+    let us = (bloodplayer.Host.now_ns() - t0) / 1000
+    let _ = bloodplayer.write_line("{\"ok\":true,${bloodplayer.meta_fields_json(meta)},\"probe_us\":${us}}")
+    0
+}
+
+fn cmd_frame(args: Vec<str>) -> u8 needs { bloodplayer.Host, std.sys.Stdio } {
+    if args.len() < 3 { return bloodplayer.fail_json("usage: bloodplayer frame <path> --at <time> --out <file.png>") }
+    let path = args[1]
+    let at = "0"
+    let out = ""
+    let threads = "single"
+    let hw = "none"
+    let slow = false
+    let i: u64 = 2
+    while i < args.len() {
+        let a = args[i]
+        if a == "--at" && i + 1 < args.len() {
+            at = args[i + 1].clone()
+            i += 2
+        } else if a == "--out" && i + 1 < args.len() {
+            out = args[i + 1].clone()
+            i += 2
+        } else if a == "--threads" && i + 1 < args.len() {
+            threads = args[i + 1].clone()
+            i += 2
+        } else if a == "--hw" && i + 1 < args.len() {
+            hw = args[i + 1].clone()
+            i += 2
+        } else if a == "--slow-open" {
+            slow = true
+            i += 1
+        } else {
+            return bloodplayer.fail_json("unknown option '$a'")
+        }
+    }
+    if out.is_empty() { return bloodplayer.fail_json("frame requires --out <file.png>") }
+    let flags = bloodplayer.open_flags_hw(threads, slow, hw)
+    let t0 = bloodplayer.Host.now_ns()
+    let handle = bloodplayer.Host.media_open(path, flags)
+    if handle == 0 { return bloodplayer.fail_json("open failed: ${bloodplayer.host_error()}") }
+    let meta = match bloodplayer.media_info(handle) {
+        .Some(m) => m,
+        .None => {
+            let _ = bloodplayer.Host.media_close(handle)
+            return bloodplayer.fail_json("media_info failed: ${bloodplayer.host_error()}")
+        },
+    }
+    let open_us = (bloodplayer.Host.now_ns() - t0) / 1000
+    let target = bloodplayer.parse_time_ns(at, meta.fps_num, meta.fps_den, meta.duration_ns, 0) ?? 0i64
+    let t1 = bloodplayer.Host.now_ns()
+    let (status, pts, dec_us, idx, _, _) = bloodplayer.media_seek(handle, target)
+    if status != 0 {
+        let _ = bloodplayer.Host.media_close(handle)
+        return bloodplayer.fail_json("decode failed at '$at': ${bloodplayer.host_error()}")
+    }
+    let seek_us = (bloodplayer.Host.now_ns() - t1) / 1000
+    // Refresh metadata after decoding so the actual pixel format (not the container guess) shows.
+    meta = match bloodplayer.media_info(handle) {
+        .Some(m) => m,
+        .None => meta,
+    }
+    let ok = bloodplayer.save_png(handle, out)
+    let used_hw = bloodplayer.media_hw_active(handle)
+    let _ = bloodplayer.Host.media_close(handle)
+    if !ok { return bloodplayer.fail_json("png save failed: ${bloodplayer.host_error()}") }
+    let _ = bloodplayer.write_line("{\"ok\":true,${bloodplayer.meta_fields_json(meta)},\"hw\":${bloodplayer.bool_str(used_hw)},\"at_ms\":${bloodplayer.ms3_from_ns_i64(target)},\"pts_ms\":${bloodplayer.ms3_from_ns_i64(pts)},\"frame_index\":${idx},\"out\":${bloodplayer.json_str(out)},\"open_us\":${open_us},\"seek_us\":${seek_us},\"decode_us\":${dec_us}}")
+    0
+}
+
+fn cmd_ctl(args: Vec<str>) -> u8 needs { bloodplayer.Host, std.sys.Stdio, std.sys.Env } {
+    if args.len() < 2 { return bloodplayer.fail_json("usage: bloodplayer ctl <socket> <command> [args...]") }
+    let use_flag = args[1] == "--socket"
+    let sock = ""
+    let start: u64 = 2
+    if use_flag {
+        if args.len() < 3 { return bloodplayer.fail_json("ctl --socket requires a path") }
+        sock = args[2].clone()
+        start = 3
+    } else {
+        sock = args[1].clone()
+        start = 2
+    }
+    let req = ""
+    if start >= args.len() {
+        req = "state"
+    } else {
+        let cmd = args[start]
+        if (cmd == "frame" || cmd == "screenshot") && start + 1 < args.len() {
+            let out_path = args[start + 1].clone()
+            let resolved = if out_path.starts_with("/") {
+                out_path
+            } else {
+                let pwd = std.sys.Env.var("PWD") ?? "."
+                bloodplayer.join_path(pwd, out_path)
+            }
+            req = "$cmd $resolved"
+        } else {
+            let j = start
+            while j < args.len() {
+                if j > start { req.push(" ") }
+                req.push(args[j])
+                j += 1
+            }
+        }
+    }
+    let fd = bloodplayer.Host.ctl_connect(sock)
+    if fd < 0 { return bloodplayer.fail_json("cannot connect to '$sock': ${bloodplayer.host_error()}") }
+    let _ = bloodplayer.Host.ctl_write(fd, "${req}\n")
+    let resp = std.bytes.Bytes.new()
+    let done = false
+    let buf: buf<u8> = std.buf.filled<u8>(8192, 0)
+    while !done {
+        let sl: [u8] = std.buf.slice_mut<u8>(mut buf, 0, 8192)
+        let n = bloodplayer.Host.ctl_read(fd, mut sl)
+        if n <= 0 {
+            done = true
+        } else {
+            let got = n.to_u64()
+            let take = if got > 8192 { 8192 } else { got }
+            let ro: [u8] = std.buf.slice<u8>(buf, 0, take)
+            resp.push_bytes(ro)
+        }
+    }
+    let _ = bloodplayer.Host.ctl_close(fd)
+    let text = resp.to_str() ?? ""
+    let line = text.trim()
+    if line.is_empty() { return bloodplayer.fail_json("empty response from '$sock'") }
+    let _ = bloodplayer.write_line(line)
+    if line.contains("\"ok\":true") { 0 } else { 1 }
+}

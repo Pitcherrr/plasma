@@ -1,0 +1,180 @@
+/// Persistent player settings: UI scale, audio volume, audio on/off and controls auto-hide.
+/// Stored as a tiny key=value file at --config, $BLOODPLAYER_CONFIG,
+/// $XDG_CONFIG_HOME/bloodplayer/config or ~/.config/bloodplayer/config. The in-window settings
+/// page edits and saves this file.
+namespace bloodplayer
+
+@derive(Copy)
+pub struct Settings {
+    pub ui_scale: f64,
+    pub volume: f64,
+    pub muted: bool,
+    pub audio: bool,
+    pub auto_hide_ms: u64,
+    pub scaler: u64,
+    pub zoom: u64,
+    pub audio_lang: u64,
+    pub sub_lang: u64,
+    pub sub_scale: f64,
+    pub sub_pos: f64,
+}
+
+pub const UI_SCALE_MIN: f64 = 0.5
+pub const UI_SCALE_MAX: f64 = 1.5
+pub const UI_SCALE_STEP: f64 = 0.05
+pub const VOLUME_STEP: f64 = 0.05
+pub const VOLUME_MIN: f64 = 0.0
+pub const VOLUME_MAX: f64 = 2.0
+pub const AUTO_HIDE_MIN_MS: u64 = 500
+pub const AUTO_HIDE_MAX_MS: u64 = 10000
+pub const AUTO_HIDE_STEP_MS: u64 = 500
+
+pub fn default_settings() -> Settings {
+    Settings {
+        ui_scale: 0.7, volume: 1.0, muted: false, audio: true, auto_hide_ms: 2500,
+        scaler: SCALER_CUBIC, zoom: 0, audio_lang: LANG_ANY, sub_lang: LANG_AUTO,
+        sub_scale: 1.0, sub_pos: 0.0,
+    }
+}
+
+pub fn clamp_hide_ms(ms: u64) -> u64 {
+    if ms < AUTO_HIDE_MIN_MS { AUTO_HIDE_MIN_MS } else if ms > AUTO_HIDE_MAX_MS { AUTO_HIDE_MAX_MS } else { ms }
+}
+
+fn config_dir(path: str) -> str {
+    let slash = path.rfind("/") ?? return ""
+    if slash == 0 { return "/" }
+    path[0..slash]
+}
+
+/// Resolve the config file path: --config, then $BLOODPLAYER_CONFIG, then XDG config.
+pub fn config_path(explicit: str) -> str needs { std.sys.Env } {
+    if !explicit.is_empty() { return explicit.clone() }
+    let env_path = (std.sys.Env.var("BLOODPLAYER_CONFIG") ?? "").trim()
+    if !env_path.is_empty() { return env_path.clone() }
+    let xdg = (std.sys.Env.var("XDG_CONFIG_HOME") ?? "").trim()
+    if !xdg.is_empty() { return join_path(xdg, "bloodplayer/config") }
+    let home = (std.sys.Env.var("HOME") ?? "").trim()
+    if !home.is_empty() { return join_path(home, ".config/bloodplayer/config") }
+    ""
+}
+
+/// Parse config text, keeping defaults for missing/unknown/invalid entries.
+pub fn parse_settings(text: str) -> Settings {
+    let s = default_settings()
+    for line in text.lines() {
+        let l = line.trim()
+        if l.is_empty() || l.starts_with("#") { continue }
+        let eq = l.find("=") ?? continue
+        let key = l[0..eq].trim()
+        let val = l[eq + 1..l.len()].trim()
+        if key == "ui_scale" {
+            let v = parse_f64(val) ?? continue
+            if v >= UI_SCALE_MIN && v <= UI_SCALE_MAX { s.ui_scale = v }
+        } else if key == "volume" {
+            let v = parse_f64(val) ?? continue
+            if v >= VOLUME_MIN && v <= VOLUME_MAX { s.volume = v }
+        } else if key == "auto_hide_ms" {
+            let v = std.num.parse_u64(val) ?? continue
+            s.auto_hide_ms = clamp_hide_ms(v)
+        } else if key == "muted" {
+            match val {
+                "1" | "on" | "ON" | "true" | "TRUE" | "yes" => s.muted = true,
+                "0" | "off" | "OFF" | "false" | "FALSE" | "no" => s.muted = false,
+                _ => {}
+            }
+        } else if key == "scaler" {
+            match scaler_code(val) {
+                .Some(v) => s.scaler = v,
+                .None => {}
+            }
+        } else if key == "zoom" {
+            match val {
+                "fit" | "contain" => s.zoom = 0,
+                "fill" | "stretch" => s.zoom = 2,
+                "actual" | "1:1" => s.zoom = 1,
+                _ => {}
+            }
+        } else if key == "audio_lang" {
+            if val == "any" || val == "ANY" || val == "" {
+                s.audio_lang = LANG_ANY
+            } else {
+                match lang_code(val) {
+                    .Some(v) => s.audio_lang = v,
+                    .None => {}
+                }
+            }
+        } else if key == "sub_lang" {
+            if val == "auto" || val == "AUTO" {
+                s.sub_lang = LANG_AUTO
+            } else if val == "off" || val == "OFF" || val == "none" {
+                s.sub_lang = LANG_OFF
+            } else if val == "any" || val == "ANY" {
+                s.sub_lang = LANG_ANY
+            } else {
+                match lang_code(val) {
+                    .Some(v) => s.sub_lang = v,
+                    .None => {}
+                }
+            }
+        } else if key == "sub_scale" {
+            let v = parse_f64(val) ?? continue
+            if v >= 0.5 && v <= 2.5 { s.sub_scale = v }
+        } else if key == "sub_pos" {
+            let v = parse_f64(val) ?? continue
+            if v >= 0.0 && v <= 100.0 { s.sub_pos = v }
+        } else if key == "audio" {
+            match val {
+                "1" | "on" | "ON" | "true" | "TRUE" | "yes" => s.audio = true,
+                "0" | "off" | "OFF" | "false" | "FALSE" | "no" => s.audio = false,
+                _ => {}
+            }
+        }
+    }
+    s
+}
+
+pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
+    if path.is_empty() { return default_settings() }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return default_settings(),
+        std.Malformed { .. } => return default_settings(),
+    }
+    parse_settings(text)
+}
+
+fn fmt2(x: f64) -> str {
+    let hundredths = (x * 100.0 + 0.5).to_u64()
+    let whole = hundredths / 100
+    let frac = hundredths % 100
+    let pad = if frac < 10 { "0" } else { "" }
+    "${whole}.${pad}${frac}"
+}
+
+pub fn settings_text(s: Settings) -> str {
+    let out = "# bloodplayer settings (edited by the in-window settings page)\n"
+    out.push("ui_scale=${fmt2(s.ui_scale)}\n")
+    out.push("volume=${fmt2(s.volume)}\n")
+    out.push("auto_hide_ms=${clamp_hide_ms(s.auto_hide_ms)}\n")
+    out.push("audio=${if s.audio { "1" } else { "0" }}\n")
+    out.push("muted=${if s.muted { "1" } else { "0" }}\n")
+    out.push("scaler=${scaler_name(s.scaler)}\n")
+    out.push("zoom=${zoom_name(s.zoom)}\n")
+    out.push("audio_lang=${lang_name(s.audio_lang)}\n")
+    out.push("sub_lang=${lang_name(s.sub_lang)}\n")
+    out.push("sub_scale=${fmt2(s.sub_scale)}\n")
+    out.push("sub_pos=${fmt2(s.sub_pos)}\n")
+    out
+}
+
+/// Write the config file, creating its directory if needed. Returns false on any I/O error.
+pub fn save_settings(path: str, s: Settings) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    let dir = config_dir(path)
+    if !dir.is_empty() {
+        let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(settings_text(s))
+    try { std.sys.Fs.write(path, bytes.into_vec())?; true } catch { std.sys.IoError { .. } => false }
+}

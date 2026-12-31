@@ -1,0 +1,159 @@
+.TH BLOODPLAYER 1 "December 2026" "bloodplayer 0.2.0" "User Commands"
+.SH NAME
+bloodplayer \- Plasma, a media player written in Blood (native Wayland, agent-first)
+.SH SYNOPSIS
+.B bloodplayer
+.I command
+.RI [ arguments ... ]
+.SH DESCRIPTION
+.B bloodplayer
+is a native Wayland media player built in Blood with a minimal native host for Wayland,
+FFmpeg, audio and GPU presentation.  Every command prints one JSON line; a running player
+is controlled through a Unix socket using JSON replies.
+.PP
+The default
+.B bloodplayer
+binary bundles a minimal static FFmpeg for fast startup and common formats.  The optional
+.B bloodplayer-full
+binary links the system FFmpeg libraries (the Linux distro-VLC model) and inherits all
+containers, codecs and protocols the installed FFmpeg provides.  Both share the same
+protocol, UI and configuration.
+.SH COMMANDS
+.TP
+.B play \fIpath\fR [options]
+Open a window and play video or audio, display an image, or stream a URL.
+.TP
+.B image \fIpath\fR [options]
+Same engine as play; images display statically.
+.TP
+.B probe \fIpath\fR
+Print media metadata as JSON without opening a window.
+.TP
+.B frame \fIpath\fR --at \fItime\fR --out \fIfile.png\fR
+Decode one exact frame headlessly to PNG.
+.TP
+.B bench \fIpath\fR [--repeat N] [--warm N]
+Measure time to first frame and presentation.
+.TP
+.B ctl \fIsocket\fR \fIcommand\fR [args...]
+Send one control command to a running session.
+.TP
+.B capabilities
+Print supported backends, codecs, features and settings keys.
+.TP
+.B version
+Print version JSON.
+.SH OPTIONS
+.TP
+.B --size WxH
+Initial window size.
+.TP
+.B --socket PATH / --no-socket
+Control socket path, or disable the control socket.
+.TP
+.B --paused
+Open on the first frame, paused.
+.TP
+.B --start-at TIME
+Start at TIME (seconds, ms, fN, percent).
+.TP
+.B --loop
+Repeat the current playlist entry at EOF.
+.TP
+.B --speed X
+Playback speed multiplier (0.05\-32; pitch-preserving WSOLA by default).
+.TP
+.B --no-pitch
+Resample (pitch-shift) audio with speed instead of pitch-preserving stretch.
+.TP
+.B --zoom fit|fill|actual
+Fit with aspect preserved (default), stretch to fill, or 1:1 pixels.
+.TP
+.B --scaler bilinear|cubic
+GPU dmabuf scaler quality (default cubic).
+.TP
+.B --present shm|dmabuf
+Presentation backend.  shm is the TTFF-optimised default; dmabuf is GPU/zero-copy.
+.TP
+.B --hw none|vaapi|nvdec|auto
+Hardware video decode backend (auto when dmabuf is selected).
+.TP
+.B --no-audio
+Do not open audio output (benchmarks / silent runs).
+.TP
+.B --volume X
+Initial volume 0..2 (above 1 boosts with clipping; >0 unmutes for the session).
+.TP
+.B --queue PATH / --playlist FILE
+Append paths / load a playlist (.m3u or one path per line).
+.TP
+.B --sub FILE / --no-subs
+Load an external SRT/VTT/ASS subtitle file, or disable subtitles.
+.TP
+.B --sub-lang MODE / --audio-lang CODE
+Subtitle preference (auto|off|any|3-letter code) / preferred audio language.
+.TP
+.B --sub-scale X / --sub-pos N
+Subtitle size multiplier (0.5\-2.5) / vertical raise (0\-100).
+.TP
+.B --config PATH
+Settings file (default $BLOODPLAYER_CONFIG or $XDG_CONFIG_HOME/bloodplayer/config).
+.SH CONTROL SOCKET
+One request per connection, one JSON reply per request.  Common commands include
+.BR state ,
+.BR play ,
+.BR pause ,
+.BR seek ,
+.BR speed ,
+.BR volume ,
+.BR mute ,
+.BR audio_track ,
+.BR sub ,
+.BR sub_scale ,
+.BR sub_pos ,
+.BR sub_lang ,
+.BR audio_lang ,
+.BR scaler ,
+.BR repeat ,
+.BR shuffle ,
+.BR chapter ,
+.BR playlist ,
+.BR queue ,
+.BR track ,
+.BR settings ,
+.BR loop ,
+.BR zoom ,
+.BR fullscreen ,
+.BR resize ,
+.BR context ,
+.BR frame ,
+.BR events ,
+.BR ping ,
+.B quit.
+See docs/PROTOCOL.md for full state and event documentation.
+.SH KEYS
+Space play/pause; Left/Right seek 5 s; comma/period step frame; Home/End; f fullscreen;
+1 fit; 2 actual; z cycle zoom; r restart; n/b next/previous playlist track; a next audio
+track; c cycle subtitles; PageUp/PageDown chapter; m mute; [ ] volume; q/Esc quit.
+.SH MOUSE
+Left click video/play toggles play/pause; dragging the timeline scrubs; wheel adjusts volume;
+Shift+wheel or horizontal wheel seeks; hovering the speaker shows the vertical blood volume
+flyout (0\-200%); right click opens the compact context menu; drag a media file onto the
+window to open it.  Speed stamp selects 0.25x\-4x; sliders stamp opens settings.
+.SH FILES
+.TP
+.I ~/.config/bloodplayer/config
+Saved settings (ui_scale, volume, muted, audio, auto_hide_ms, scaler, zoom, audio_lang,
+sub_lang, sub_scale, sub_pos).  Overridden by --config, $BLOODPLAYER_CONFIG or
+$XDG_CONFIG_HOME/bloodplayer/config.
+.SH ENVIRONMENT
+.B BLOODPLAYER_CONFIG
+settings file path;
+.B BLOODPLAYER_AUDIO_SINK
+PulseAudio/PipeWire sink name;
+.B BLOODPLAYER_FLAVOR
+use the full binary with scripts/bloodplayer when set to full;
+.B BLOODPLAYER_GPU_DEVICE
+DRM render node override.
+.SH LICENSE
+MIT.  Third-party notices and licenses are in THIRD-PARTY-NOTICES.md and licenses/.

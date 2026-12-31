@@ -1,0 +1,105 @@
+/// Language preference helpers: 3-letter ISO 639 codes packed into a u64, plus the subtitle
+/// preference specials AUTO / OFF / ANY. Pure functions shared by config, settings panel and
+/// track selection.
+namespace bloodplayer
+
+pub const LANG_AUTO: u64 = 0
+pub const LANG_OFF: u64 = 1
+pub const LANG_ANY: u64 = 2
+
+pub const LANG_ENG: u64 = 0x454e47
+pub const LANG_JPN: u64 = 0x4a504e
+pub const LANG_SPA: u64 = 0x535041
+pub const LANG_FRE: u64 = 0x465245
+pub const LANG_GER: u64 = 0x474552
+pub const LANG_ITA: u64 = 0x495441
+pub const LANG_POR: u64 = 0x504f52
+pub const LANG_RUS: u64 = 0x525553
+pub const LANG_KOR: u64 = 0x4b4f52
+pub const LANG_CHI: u64 = 0x434849
+
+const UPPER: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const LOWER: str = "abcdefghijklmnopqrstuvwxyz"
+
+fn upper_byte(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+}
+
+/// Parse a 3-letter language code (case-insensitive) into its packed form.
+pub fn lang_code(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.len() != 3 { return .None }
+    let a = upper_byte(t.byte(0))
+    let b = upper_byte(t.byte(1))
+    let c = upper_byte(t.byte(2))
+    if a < 65u8 || a > 90u8 || b < 65u8 || b > 90u8 || c < 65u8 || c > 90u8 { return .None }
+    .Some((a.to_u64() << 16) | (b.to_u64() << 8) | c.to_u64())
+}
+
+/// Config/state name: `auto` / `off` / `any` or three lowercase letters.
+pub fn lang_name(code: u64) -> str {
+    if code == LANG_AUTO { "auto" }
+    else if code == LANG_OFF { "off" }
+    else if code == LANG_ANY { "any" }
+    else {
+        let a = (code >> 16) & 255u64
+        let b = (code >> 8) & 255u64
+        let c = code & 255u64
+        if a < 65u64 || a > 90u64 || b < 65u64 || b > 90u64 || c < 65u64 || c > 90u64 {
+            "any"
+        } else {
+            "${LOWER[(a - 65u64)..(a - 64u64)]}${LOWER[(b - 65u64)..(b - 64u64)]}${LOWER[(c - 65u64)..(c - 64u64)]}"
+        }
+    }
+}
+
+const AUDIO_CHOICES: [u64; 11] = [
+    LANG_ANY, LANG_ENG, LANG_JPN, LANG_SPA, LANG_FRE, LANG_GER, LANG_ITA, LANG_POR,
+    LANG_RUS, LANG_KOR, LANG_CHI,
+]
+
+const SUB_CHOICES: [u64; 13] = [
+    LANG_AUTO, LANG_OFF, LANG_ANY, LANG_ENG, LANG_JPN, LANG_SPA, LANG_FRE, LANG_GER,
+    LANG_ITA, LANG_POR, LANG_RUS, LANG_KOR, LANG_CHI,
+]
+
+fn cycle_in(xs: [u64; 13], n: u64, current: u64, dir: i64) -> u64 {
+    let at: i64 = -1
+    let i = 0
+    while i < n {
+        if xs[i] == current { at = i.to_i64() }
+        i += 1
+    }
+    let base = if at < 0 { 0i64 } else { at }
+    let total = n.to_i64()
+    let mut_next = base + dir
+    let next = if mut_next < 0 { total - 1 } else if mut_next >= total { 0i64 } else { mut_next }
+    xs[next.to_u64()]
+}
+
+/// Step through the audio-language preference list (ANY, ENG, JPN, ...), wrapping.
+pub fn audio_lang_cycle(current: u64, dir: i64) -> u64 {
+    let xs: [u64; 13] = [
+        LANG_ANY, LANG_ENG, LANG_JPN, LANG_SPA, LANG_FRE, LANG_GER, LANG_ITA, LANG_POR,
+        LANG_RUS, LANG_KOR, LANG_CHI, LANG_ANY, LANG_ANY,
+    ]
+    cycle_in(xs, 11, current, dir)
+}
+
+/// Step through the subtitle preference list (AUTO, OFF, ANY, ENG, JPN, ...), wrapping.
+pub fn sub_lang_cycle(current: u64, dir: i64) -> u64 {
+    cycle_in(SUB_CHOICES, 13, current, dir)
+}
+
+/// Zoom mode name: fit (0), actual (1), fill/stretch (2).
+pub fn zoom_name(z: u64) -> str {
+    if z == 1 { "actual" } else if z == 2 { "fill" } else { "fit" }
+}
+
+/// Cycle zoom modes in visual order fit -> fill -> actual.
+pub fn zoom_cycle(current: u64, dir: i64) -> u64 {
+    let xs: [u64; 3] = [0, 2, 1]
+    let at: i64 = if current == 0 { 0 } else if current == 2 { 1 } else { 2 }
+    let next = (at + dir + 3) % 3
+    xs[next.to_u64()]
+}

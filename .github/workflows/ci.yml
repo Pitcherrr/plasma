@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux-arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and test dependencies
+        run: |
+          pacman -Syu --noconfirm \
+            clang gcc make curl pkgconf zlib dav1d libva libdrm openssl libass \
+            wayland wayland-protocols ffmpeg nasm libffi tar gzip
+      - name: Build core (bundled minimal static FFmpeg)
+        run: ./scripts/bloodplayer build
+      - name: Typecheck and lint
+        run: ./scripts/bloodplayer check
+      - name: Unit tests
+        run: ./scripts/bloodplayer test
+      - name: UI unit test
+        run: |
+          gcc -O2 -std=c23 -Wall -Wextra -Werror -Isrc/linux tests/ui_test.c src/linux/bp_ui.c -lm -o target/ui_test
+          ./target/ui_test
+      - name: End-to-end smoke (headless; window tests auto-skip without Hyprland)
+        run: ./tests/smoke.sh
+      - name: Package release artifacts
+        run: ./scripts/package.sh --no-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bloodplayer-${{ github.sha }}
+          path: dist/*

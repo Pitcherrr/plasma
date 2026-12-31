@@ -1,0 +1,2379 @@
+/// Interactive playback session: Wayland window + media clock + agent control socket.
+namespace bloodplayer
+
+pub struct Session {
+    pub path: str,
+    pub media: u64,
+    pub meta: MediaMeta,
+    pub has_window: bool,
+    pub zoom: u64,
+    pub fullscreen: bool,
+    pub playing: bool,
+    pub eof: bool,
+    pub loop_play: bool,
+    pub speed: f64,
+    pub cur_pts_ns: i64,
+    pub cur_frame: i64,
+    pub frame_dur_ns: u64,
+    pub next_due_ns: u64,
+    pub ui_anim_due_ns: u64,
+    pub sock_path: str,
+    pub listener: i64,
+    pub pid: i64,
+    pub once: bool,
+    pub headless: bool,
+    pub events: bool,
+    pub auto_exit_ns: u64,
+    pub boot_ns: u64,
+    pub prefetch_at_ns: u64,
+    pub window_open_start_ns: u64,
+    pub window_ready_ns: u64,
+    pub frame_ready_ns: u64,
+    pub first_commit_ns: u64,
+    pub first_presented_ns: u64,
+    pub frames_presented: u64,
+    pub frames_dropped: u64,
+    pub presented_count: u64,
+    pub last_presented_ns: u64,
+    pub last_commit_ns: u64,
+    pub last_sws_us: u64,
+    pub last_decode_us: u64,
+    pub last_present_us: u64,
+    pub win_w: u64,
+    pub win_h: u64,
+    pub dst_x: u64,
+    pub dst_y: u64,
+    pub dst_w: u64,
+    pub dst_h: u64,
+    pub quit: bool,
+    pub ready_printed: bool,
+    pub scrubbing: bool,
+    pub resume_after_scrub: bool,
+    pub gpu: bool,
+    pub no_audio: bool,
+    pub audio_on: bool,
+    pub audio_vol_milli: u64,
+    pub audio_error: str,
+    pub settings: Settings,
+    pub config_path: str,
+    pub settings_saved: bool,
+    pub playlist: Vec<str>,
+    pub playlist_idx: u64,
+    pub open_flags: u64,
+    pub audio_tracks: u64,
+    pub audio_track: u64,
+    pub preserve_pitch: bool,
+    pub sub_handle: u64,
+    pub sub_enabled: bool,
+    pub sub_source: str,
+    pub sub_sidecar_path: str,
+    pub sub_tracks: u64,
+    pub sub_choice: u64,
+    pub clock_anchor_wall: u64,
+    pub clock_anchor_pos: i64,
+    pub shuffle: bool,
+    pub repeat_mode: u64,
+    pub rng_state: u64,
+    pub sub_scale: f64,
+    pub sub_pos: f64,
+}
+
+pub fn frame_interval_ns(s: Session) -> u64 {
+    if s.frame_dur_ns == 0 { return 0 }
+    let v = s.frame_dur_ns.to_f64() / s.speed
+    if v < 1000.0 { return 1000 }
+    (v + 0.5).to_u64()
+}
+
+/// Scheduling/repaint interval: video frame interval, or a ~30 fps UI cadence for audio-only.
+pub fn playback_interval_ns(s: Session) -> u64 {
+    if s.meta.kind == 2 { return 33_333_333 }
+    frame_interval_ns(s)
+}
+
+pub fn err_json(message: str) -> str {
+    "{\"ok\":false,\"error\":${json_str(message)}}"
+}
+
+fn repeat_name(m: u64) -> str {
+    if m == 1 { "one" } else if m == 2 { "all" } else { "off" }
+}
+
+fn chapter_at(s: Session) -> i64 needs { Host } {
+    let n = chapter_count(s.media)
+    let cur: i64 = -1
+    let i = 0
+    while i < n {
+        let (cs, _, _) = chapter_info(s.media, i)
+        if s.cur_pts_ns >= cs.to_i64() { cur = i.to_i64() }
+        i += 1
+    }
+    cur
+}
+
+fn ms_or_null(boot: u64, abs_ns: u64) -> str {
+    if abs_ns == 0 { "null" } else { ms3_from_us((abs_ns - boot) / 1000) }
+}
+
+fn us_or_null(boot: u64, abs_ns: u64) -> str {
+    if abs_ns == 0 { "null" } else { "${(abs_ns - boot) / 1000}" }
+}
+
+/// Emit a JSONL event line when `--events` is on.
+pub fn emit(mut s: Session, line: str) needs { std.sys.Stdio } {
+    if s.events {
+        let _ = write_line(line)
+    }
+}
+
+pub fn eof_event_json(s: Session) -> str {
+    "{\"event\":\"eof\",\"position_ms\":${ms3_from_ns_i64(s.cur_pts_ns)},\"frame_index\":${s.cur_frame}}"
+}
+
+pub fn presented_event_json(s: Session) -> str {
+    "{\"event\":\"presented\",\"presented_ms\":${ms3_from_us((s.last_presented_ns - s.boot_ns) / 1000)},\"ttff_presented_ms\":${ms3_from_us((s.first_presented_ns - s.boot_ns) / 1000)}}"
+}
+
+/// Full session state as one JSON object.
+pub fn state_json(s: Session, event: str) -> str needs { Host } {
+    let out = if event.is_empty() { "{\"ok\":true" } else { "{\"ok\":true,\"event\":${json_str(event)}" }
+    out.push(",\"pid\":${s.pid}")
+    out.push(",\"kind\":${json_str(s.meta.kind_name())}")
+    out.push(",\"path\":${json_str(s.path)}")
+    out.push(",\"width\":${s.meta.width},\"height\":${s.meta.height}")
+    out.push(",\"fps_num\":${s.meta.fps_num},\"fps_den\":${s.meta.fps_den}")
+    out.push(",\"duration_ms\":${ms3_from_ns(s.meta.duration_ns)}")
+    out.push(",\"frame_dur_ms\":${ms3_from_ns(s.frame_dur_ns)}")
+    out.push(",\"position_ms\":${ms3_from_ns_i64(s.cur_pts_ns)}")
+    out.push(",\"position_ns\":${s.cur_pts_ns}")
+    out.push(",\"frame_index\":${s.cur_frame}")
+    out.push(",\"playing\":${bool_str(s.playing)},\"eof\":${bool_str(s.eof)}")
+    out.push(",\"loop\":${bool_str(s.loop_play)},\"speed\":${s.speed}")
+    out.push(",\"repeat\":${json_str(repeat_name(s.repeat_mode))},\"shuffle\":${bool_str(s.shuffle)}")
+    out.push(",\"zoom\":${json_str(zoom_name(s.zoom))}")
+    out.push(",\"scaler\":${json_str(scaler_name(s.settings.scaler))}")
+    out.push(",\"fullscreen\":${bool_str(s.fullscreen)},\"headless\":${bool_str(s.headless)}")
+    out.push(",\"present\":${json_str(if s.gpu { "dmabuf" } else { "shm" })}")
+    out.push(",\"zero_copy\":${bool_str(s.gpu && Host.gpu_last_zero_copy() != 0)}")
+    out.push(",\"socket\":${json_str(s.sock_path)}")
+    // Live decode counters from the native host.
+    let live = match media_info(s.media) {
+        .Some(m) => m,
+        .None => s.meta,
+    }
+    out.push(",\"window\":{\"open\":${bool_str(s.has_window)},\"width\":${s.win_w},\"height\":${s.win_h}")
+    out.push(",\"video_x\":${s.dst_x},\"video_y\":${s.dst_y},\"video_w\":${s.dst_w},\"video_h\":${s.dst_h}")
+    out.push(",\"presented\":${s.presented_count}")
+    out.push(",\"last_commit_ms\":${if s.last_commit_ns == 0 { "null" } else { ms3_from_us((s.last_commit_ns - s.boot_ns) / 1000) }}")
+    out.push(",\"last_presented_ms\":${if s.last_presented_ns == 0 { "null" } else { ms3_from_us((s.last_presented_ns - s.boot_ns) / 1000) }}}")
+    out.push(",\"stats\":{\"frames_presented\":${s.frames_presented},\"frames_dropped\":${s.frames_dropped}")
+    out.push(",\"frames_decoded\":${live.frames_decoded},\"last_decode_us\":${live.decode_us}")
+    out.push(",\"last_sws_us\":${s.last_sws_us},\"last_present_us\":${s.last_present_us}}")
+    out.push(",\"media\":{\"codec\":${json_str(s.meta.codec_name())},\"pix_fmt\":${json_str(s.meta.pix_fmt_name())}")
+    out.push(",\"hw\":${bool_str(media_hw_active(s.media))},\"hw_api\":${json_str(media_hw_api(s.media))},\"bit_rate\":${s.meta.bit_rate},\"has_audio\":${bool_str(s.meta.has_audio)}")
+    out.push(",\"rotation\":${s.meta.rotation},\"n_frames\":${s.meta.n_frames}}")
+    let apos = if s.audio_on { audio_position_ns(s.media) } else { -1i64 }
+    let apos_json = if apos >= 0 { ms3_from_ns_i64(apos) } else { "null" }
+    out.push(",\"audio\":{\"active\":${bool_str(s.audio_on && audio_active(s.media))},\"volume\":${s.audio_vol_milli.to_f64() / 1000.0},\"muted\":${bool_str(s.settings.muted)},\"position_ms\":${apos_json},\"error\":${json_str(s.audio_error)}}")
+    out.push(",\"audio_tracks\":${s.audio_tracks},\"audio_track\":${s.audio_track},\"preserve_pitch\":${bool_str(s.preserve_pitch)}")
+    out.push(",\"subtitles\":{\"active\":${bool_str(s.sub_enabled && s.sub_handle != 0)},\"source\":${json_str(if s.sub_enabled { s.sub_source } else { "" })},\"cues\":${subtitle_count(s.sub_handle)},\"tracks\":${s.sub_tracks},\"choice\":${s.sub_choice},\"scale\":${s.sub_scale},\"pos\":${s.sub_pos}}")
+    out.push(",\"recoveries\":${media_recoveries(s.media)}")
+    out.push(",\"playlist\":{\"index\":${s.playlist_idx},\"count\":${s.playlist.len()},\"items\":[")
+    let pli = 0
+    while pli < s.playlist.len() {
+        if pli > 0 { out.push(",") }
+        let item = s.playlist.get(pli) ?? ""
+        out.push(json_str(item))
+        pli += 1
+    }
+    out.push("]}")
+    let chn = chapter_count(s.media)
+    let cur_ch = chapter_at(s)
+    out.push(",\"chapters\":{\"count\":${chn},\"current\":")
+    if cur_ch < 0 { out.push("null") } else { out.push("${cur_ch}") }
+    out.push(",\"items\":[")
+    let ci = 0
+    while ci < chn {
+        if ci > 0 { out.push(",") }
+        let (cs, ce, ct) = chapter_info(s.media, ci)
+        out.push("{\"index\":${ci},\"start_ms\":${ms3_from_ns(cs)},\"end_ms\":${ms3_from_ns(ce)},\"title\":${json_str(ct)}}")
+        ci += 1
+    }
+    out.push("]}")
+    out.push(",\"settings\":{\"ui_scale\":${s.settings.ui_scale},\"volume\":${s.settings.volume},\"muted\":${bool_str(s.settings.muted)},\"auto_hide_ms\":${s.settings.auto_hide_ms},\"audio\":${bool_str(s.settings.audio)},\"scaler\":${json_str(scaler_name(s.settings.scaler))},\"zoom\":${json_str(zoom_name(s.settings.zoom))},\"audio_lang\":${json_str(lang_name(s.settings.audio_lang))},\"sub_lang\":${json_str(lang_name(s.settings.sub_lang))},\"sub_scale\":${s.settings.sub_scale},\"sub_pos\":${s.settings.sub_pos},\"config\":${json_str(s.config_path)},\"saved\":${bool_str(s.settings_saved)}}")
+    out.push(",\"timing\":{\"ttff_commit_ms\":${ms_or_null(s.boot_ns, s.first_commit_ns)}")
+    out.push(",\"ttff_presented_ms\":${ms_or_null(s.boot_ns, s.first_presented_ns)}")
+    out.push(",\"prefetch_at_ms\":${ms_or_null(s.boot_ns, s.prefetch_at_ns)}")
+    out.push(",\"window_ready_ms\":${ms_or_null(s.boot_ns, s.window_ready_ns)}")
+    out.push(",\"first_frame_ms\":${ms_or_null(s.boot_ns, s.frame_ready_ns)}")
+    out.push(",\"window_open_us\":${if s.window_ready_ns > s.window_open_start_ns && s.window_open_start_ns != 0 { (s.window_ready_ns - s.window_open_start_ns) / 1000 } else { 0 }}")
+    out.push(",\"ttff_commit_us\":${us_or_null(s.boot_ns, s.first_commit_ns)}")
+    out.push(",\"ttff_presented_us\":${us_or_null(s.boot_ns, s.first_presented_ns)}")
+    out.push(",\"prefetch_at_us\":${us_or_null(s.boot_ns, s.prefetch_at_ns)}")
+    out.push(",\"window_ready_us\":${us_or_null(s.boot_ns, s.window_ready_ns)}")
+    out.push(",\"first_frame_us\":${us_or_null(s.boot_ns, s.frame_ready_ns)}")
+    out.push("}}")
+    out
+}
+
+pub fn info_json(s: Session) -> str needs { Host } {
+    "{\"ok\":true,\"path\":${json_str(s.path)},\"pid\":${s.pid},\"socket\":${json_str(s.sock_path)},${meta_fields_json(s.meta)}}"
+}
+
+fn help_json() -> str {
+    "{\"ok\":true,\"commands\":[\"state\",\"info\",\"play\",\"pause\",\"toggle\",\"seek <time>\",\"step [N]\",\"back [N]\",\"speed <x>\",\"volume <0..2>\",\"mute <on|off|toggle>\",\"audio_track <n|next|prev>\",\"audio <on|off|toggle>\",\"sub <on|off|next|path|embedded N>\",\"pitch <on|off|toggle>\",\"playlist\",\"queue <path>\",\"track <n|next|prev>\",\"ui_scale <0.5..1.5>\",\"auto_hide <500..10000>\",\"scaler <bilinear|cubic|toggle>\",\"settings <open|close|toggle>\",\"loop <on|off|toggle>\",\"zoom <fit|fill|actual>\",\"fullscreen <on|off|toggle>\",\"resize <WxH>\",\"frame <out.png>\",\"events <on|off|toggle>\",\"ping\",\"quit\"],\"time_forms\":[\"1.5\",\"1.5s\",\"1500ms\",\"f30\",\"50%\",\"+1.5s\",\"-10f\"]}"
+}
+
+/// Present the current decoded frame. Returns false on a host presentation error.
+pub fn present_frame(mut s: Session) -> bool needs { Host } {
+    present_frame_ex(mut s, true)
+}
+
+/// Repaint the current frame for a paused UI animation tick (does not count as a presented
+/// video frame in stats.frames_presented).
+fn present_ui_anim(mut s: Session) -> bool needs { Host } {
+    present_frame_ex(mut s, false)
+}
+
+fn present_frame_ex(mut s: Session, count_frame: bool) -> bool needs { Host } {
+    if !s.has_window {
+        let t = Host.now_ns()
+        if s.first_commit_ns == 0 { s.first_commit_ns = t }
+        if count_frame { s.frames_presented += 1 }
+        return true
+    }
+    let t0 = Host.now_ns()
+    subtitle_apply(if s.sub_enabled { s.sub_handle } else { 0 }, s.cur_pts_ns)
+    let info = UiInfo {
+        playing: s.playing,
+        pos_ns: s.cur_pts_ns,
+        duration_ns: s.meta.duration_ns,
+        speed: s.speed,
+        ui_scale: s.settings.ui_scale,
+        volume_milli: s.audio_vol_milli,
+        auto_hide_ms: s.settings.auto_hide_ms,
+        audio_on: !s.no_audio,
+        saved: s.settings_saved,
+        muted: s.settings.muted,
+        live: (s.meta.kind == 0 && s.meta.duration_ns == 0) || (s.meta.kind == 2 && s.meta.duration_ns == 0),
+        audio_only: s.meta.is_audio(),
+        scaler: s.settings.scaler,
+        zoom: s.zoom,
+        sub_scale_pct: (s.sub_scale * 100.0 + 0.5).to_u64(),
+        sub_pos_pct: (s.sub_pos + 0.5).to_u64(),
+        audio_lang: s.settings.audio_lang,
+        sub_lang: s.settings.sub_lang,
+    }
+    let p = if s.gpu {
+        gpu_present_now(s.media, s.zoom, info)
+    } else {
+        present_now(s.media, s.zoom, info)
+    }
+    let (ok, ww, wh, x, y, w, h, commit_age, sws_us) = p
+    if !ok { return false }
+    let t1 = Host.now_ns()
+    s.last_sws_us = sws_us
+    s.last_present_us = (t1 - t0) / 1000
+    s.win_w = ww
+    s.win_h = wh
+    s.dst_x = x
+    s.dst_y = y
+    s.dst_w = w
+    s.dst_h = h
+    s.last_commit_ns = s.boot_ns + commit_age
+    if s.first_commit_ns == 0 { s.first_commit_ns = s.last_commit_ns }
+    if count_frame { s.frames_presented += 1 }
+    // Any present resets the paused/low-fps UI animation cadence (~50 fps; a 20 ms window
+    // lets normal >=50 fps video ticks repaint the fluid without extra UI-only presents).
+    s.ui_anim_due_ns = Host.now_ns() + 20_000_000
+    true
+}
+
+/// Stop audio output for this session (no-op when nothing is playing).
+fn audio_stop_now(mut s: Session) needs { Host } {
+    if s.audio_on || s.meta.has_audio {
+        audio_stop(s.media)
+    }
+    s.audio_on = false
+}
+
+/// Start (or restart) audio at media time `pos_ns`; on failure the video continues silently
+/// and the reason is kept in state.audio.error.
+fn effective_volume_milli(s: Session) -> u64 {
+    if s.settings.muted { 0 } else { s.audio_vol_milli }
+}
+
+fn audio_start_at(mut s: Session, pos_ns: i64) needs { Host } {
+    if s.no_audio || !s.meta.has_audio {
+        s.audio_on = false
+        return
+    }
+    audio_stop(s.media)
+    s.audio_on = false
+    let track = if s.audio_track < s.audio_tracks { s.audio_track } else { 0 }
+    if audio_start_track(s.media, track, pos_ns, s.speed, effective_volume_milli(s), s.preserve_pitch) {
+        s.audio_on = true
+        s.audio_error = ""
+    } else {
+        s.audio_error = host_error()
+    }
+}
+
+fn save_current_settings(mut s: Session) needs { std.sys.Fs } {
+    s.settings_saved = save_settings(s.config_path, s.settings)
+}
+
+/// Turn audio output on/off (settings panel / ctl audio); persists via caller.
+fn set_audio_enabled(mut s: Session, on: bool) needs { Host } {
+    s.settings.audio = on
+    s.no_audio = !on
+    if !on {
+        audio_stop_now(mut s)
+    } else if s.playing && (s.meta.kind == 0 || s.meta.kind == 2) && !s.eof {
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = s.cur_pts_ns
+        audio_start_at(mut s, s.cur_pts_ns)
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = s.cur_pts_ns
+        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+    }
+}
+
+/// Set volume as a whole percent (0..100); dragging above 0 unmutes. `save` persists now.
+fn set_volume_pct(mut s: Session, pct: u64, save: bool) needs { Host, std.sys.Fs } {
+    let p = if pct > 200 { 200 } else { pct }
+    s.settings.volume = p.to_f64() / 100.0
+    s.audio_vol_milli = p * 10
+    if p > 0 { s.settings.muted = false }
+    if s.audio_on { audio_set_volume(s.media, effective_volume_milli(s)) }
+    if save { save_current_settings(mut s) }
+}
+
+fn set_muted(mut s: Session, muted: bool) needs { Host, std.sys.Fs } {
+    s.settings.muted = muted
+    if s.audio_on { audio_set_volume(s.media, effective_volume_milli(s)) }
+    save_current_settings(mut s)
+}
+
+/// Apply one settings-panel button action (BP_UI_SETTINGS_HIT_* 2..19) and save the config.
+fn apply_settings_action(mut s: Session, action: u64) needs { Host, std.sys.Fs } {
+    let row = (action - 2) / 2
+    let plus = (action % 2) == 1
+    if row == 0 {
+        let pct = (s.settings.ui_scale * 100.0 + 0.5).to_u64()
+        let next = if !plus {
+            if pct > 55 { pct - 5 } else { 50 }
+        } else {
+            if pct < 145 { pct + 5 } else { 150 }
+        }
+        s.settings.ui_scale = next.to_f64() / 100.0
+        ui_set_scale(s.settings.ui_scale)
+    } else if row == 1 {
+        let pct = (s.settings.volume * 100.0 + 0.5).to_u64()
+        let next = if !plus {
+            if pct > 5 { pct - 5 } else { 0 }
+        } else {
+            if pct < 195 { pct + 5 } else { 200 }
+        }
+        set_volume_pct(mut s, next, false)
+    } else if row == 2 {
+        let cur = s.settings.auto_hide_ms
+        let next = if !plus {
+            if cur > AUTO_HIDE_MIN_MS + AUTO_HIDE_STEP_MS { cur - AUTO_HIDE_STEP_MS } else { AUTO_HIDE_MIN_MS }
+        } else {
+            if cur + AUTO_HIDE_STEP_MS < AUTO_HIDE_MAX_MS { cur + AUTO_HIDE_STEP_MS } else { AUTO_HIDE_MAX_MS }
+        }
+        s.settings.auto_hide_ms = clamp_hide_ms(next)
+    } else if row == 3 {
+        let code = if plus { SCALER_CUBIC } else { SCALER_BILINEAR }
+        let _ = Host.gpu_set_scaler(code, scaler_shader_source())
+        s.settings.scaler = code
+    } else if row == 4 {
+        let code = zoom_cycle(s.settings.zoom, if plus { 1i64 } else { -1i64 })
+        s.settings.zoom = code
+        set_zoom(mut s, code)
+    } else if row == 5 {
+        let pct = (s.sub_scale * 100.0 + 0.5).to_u64()
+        let next = if !plus {
+            if pct > 60 { pct - 10 } else { 50 }
+        } else {
+            if pct < 240 { pct + 10 } else { 250 }
+        }
+        s.sub_scale = next.to_f64() / 100.0
+        s.settings.sub_scale = s.sub_scale
+        let _ = Host.window_set_subtitle_style(next, (s.sub_pos + 0.5).to_u64())
+    } else if row == 6 {
+        let cur = (s.sub_pos + 0.5).to_u64()
+        let next = if !plus {
+            if cur > 10 { cur - 10 } else { 0 }
+        } else {
+            if cur < 90 { cur + 10 } else { 100 }
+        }
+        s.sub_pos = next.to_f64()
+        s.settings.sub_pos = s.sub_pos
+        let _ = Host.window_set_subtitle_style((s.sub_scale * 100.0 + 0.5).to_u64(), next)
+    } else if row == 7 {
+        s.settings.audio_lang = audio_lang_cycle(s.settings.audio_lang, if plus { 1i64 } else { -1i64 })
+        let want = choose_audio_track(s.media, s.audio_tracks, s.settings.audio_lang)
+        if want != s.audio_track {
+            s.audio_track = want
+            if s.playing {
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                audio_start_at(mut s, s.cur_pts_ns)
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+            }
+        }
+    } else if row == 8 {
+        s.settings.sub_lang = sub_lang_cycle(s.settings.sub_lang, if plus { 1i64 } else { -1i64 })
+        load_preferred_subtitles(mut s)
+    }
+    save_current_settings(mut s)
+}
+
+fn do_pause(mut s: Session) needs { Host } {
+    audio_stop_now(mut s)
+    s.playing = false
+    s.next_due_ns = 0
+}
+
+fn do_play(mut s: Session) -> bool needs { Host } {
+    if s.meta.kind == 1 {
+        s.playing = false
+        return true
+    }
+    if s.meta.kind == 2 {
+        if s.eof {
+            s.cur_pts_ns = 0
+            s.cur_frame = 0
+            s.eof = false
+            if !present_frame(mut s) { return false }
+        }
+        s.playing = true
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = s.cur_pts_ns
+        audio_start_at(mut s, s.cur_pts_ns)
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = s.cur_pts_ns
+        s.next_due_ns = Host.now_ns()
+        return true
+    }
+    if s.eof {
+        let (status, pts, dec_us, idx, _, _) = media_seek(s.media, 0)
+        if status != 0 { return false }
+        s.cur_pts_ns = pts
+        s.cur_frame = idx
+        s.last_decode_us = dec_us
+        s.eof = false
+        if !present_frame(mut s) { return false }
+    }
+    s.playing = true
+    media_playback(s.media)
+    media_prepare_playback(s.media)
+    audio_start_at(mut s, s.cur_pts_ns)
+    // With audio the next tick derives its wake time from the audio clock.
+    s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+    true
+}
+
+fn do_toggle(mut s: Session) -> bool needs { Host } {
+    if s.playing {
+        do_pause(mut s)
+        true
+    } else {
+        do_play(mut s)
+    }
+}
+
+fn do_seek(mut s: Session, target_ns: i64) -> bool needs { Host } {
+    let target = if target_ns < 0 { 0i64 } else { target_ns }
+    if s.meta.kind == 1 {
+        return present_frame(mut s)
+    }
+    if s.meta.kind == 2 {
+        let clamped = if s.meta.duration_ns > 0 && target > s.meta.duration_ns.to_i64() {
+            s.meta.duration_ns.to_i64()
+        } else { target }
+        audio_stop_now(mut s)
+        s.cur_pts_ns = clamped
+        s.cur_frame = 0
+        s.eof = false
+        if !present_frame(mut s) { return false }
+        if s.playing {
+            s.clock_anchor_wall = Host.now_ns()
+            s.clock_anchor_pos = clamped
+            audio_start_at(mut s, clamped)
+            s.clock_anchor_wall = Host.now_ns()
+            s.clock_anchor_pos = clamped
+            s.next_due_ns = Host.now_ns()
+        }
+        return true
+    }
+    if s.audio_on { audio_stop(s.media); s.audio_on = false }
+    let (status, pts, dec_us, idx, _, _) = media_seek(s.media, target)
+    if status == 2 { return false }
+    if status == 1 {
+        s.eof = true
+        s.playing = false
+        return true
+    }
+    s.cur_pts_ns = pts
+    s.cur_frame = idx
+    s.last_decode_us = dec_us
+    s.eof = false
+    if !present_frame(mut s) { return false }
+    if s.playing {
+        audio_start_at(mut s, s.cur_pts_ns)
+        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+    }
+    true
+}
+
+/// Seek to a timeline fraction (ppm in 0..1_000_000), used by pointer scrubbing.
+fn do_seek_fraction(mut s: Session, ppm: u64) -> bool needs { Host } {
+    if s.meta.duration_ns == 0 { return false }
+    let clamped = if ppm > 1_000_000 { 1_000_000 } else { ppm }
+    let target = (clamped * s.meta.duration_ns / 1_000_000).to_i64()
+    do_seek(mut s, target)
+}
+
+fn do_step(mut s: Session, count: u64, forward: bool) -> bool needs { Host } {
+    audio_stop_now(mut s)
+    s.playing = false
+    if s.meta.kind == 1 {
+        return present_frame(mut s)
+    }
+    let n = if count == 0 { 1 } else { count }
+    if s.meta.kind == 2 {
+        let step = (n * 1_000_000_000).to_i64()
+        let target = if forward { s.cur_pts_ns + step } else { s.cur_pts_ns - step }
+        return do_seek(mut s, target)
+    }
+    let i = 0
+    let ok = true
+    while i < n && ok {
+        if forward {
+            let (status, pts, dec_us, idx, _, _) = media_next(s.media)
+            if status == 0 {
+                s.cur_pts_ns = pts
+                s.cur_frame = idx
+                s.last_decode_us = dec_us
+                s.eof = false
+                if !present_frame(mut s) { ok = false }
+            } else if status == 1 {
+                s.eof = true
+                ok = false
+            } else {
+                ok = false
+            }
+        } else {
+            if s.cur_pts_ns <= 0 {
+                ok = false
+            } else {
+                let half = (s.frame_dur_ns / 2).to_i64()
+                let target = s.cur_pts_ns - half - 1
+                let want = if target < 0 { 0i64 } else { target }
+                let (status, pts, dec_us, idx, _, _) = media_seek(s.media, want)
+                if status == 0 {
+                    if pts == s.cur_pts_ns { ok = false } else {
+                        s.cur_pts_ns = pts
+                        s.cur_frame = idx
+                        s.last_decode_us = dec_us
+                        s.eof = false
+                        if !present_frame(mut s) { ok = false }
+                    }
+                } else {
+                    ok = false
+                }
+            }
+        }
+        i += 1
+    }
+    true
+}
+
+fn set_fullscreen(mut s: Session, on: bool) needs { Host } {
+    if s.has_window {
+        let _ = Host.window_set_fullscreen(if on { 1 } else { 0 })
+    }
+    s.fullscreen = on
+}
+
+fn set_zoom(mut s: Session, zoom: u64) {
+    s.zoom = zoom
+}
+
+fn parse_toggle(rest: str) -> Option<bool> {
+    match rest {
+        "on" => .Some(true),
+        "true" => .Some(true),
+        "1" => .Some(true),
+        "off" => .Some(false),
+        "false" => .Some(false),
+        "0" => .Some(false),
+        _ => .None,
+    }
+}
+
+// --- subtitles -------------------------------------------------------------------------
+
+fn clear_sub_handle(mut s: Session) needs { Host } {
+    if s.sub_handle != 0 {
+        subtitle_free(s.sub_handle)
+        s.sub_handle = 0
+    }
+    s.sub_enabled = false
+    s.sub_source = ""
+}
+
+fn load_sub_sidecar(mut s: Session, path: str) -> bool needs { Host } {
+    clear_sub_handle(mut s)
+    let h = subtitle_load_sidecar(path)
+    if h == 0 {
+        s.sub_choice = 0
+        return false
+    }
+    s.sub_handle = h
+    s.sub_enabled = true
+    s.sub_source = "sidecar"
+    s.sub_sidecar_path = path.clone()
+    s.sub_choice = 1
+    true
+}
+
+fn load_sub_embedded(mut s: Session, ordinal: u64) -> bool needs { Host } {
+    if ordinal >= s.sub_tracks { return false }
+    clear_sub_handle(mut s)
+    let h = subtitle_load_embedded(s.media, ordinal)
+    if h == 0 {
+        s.sub_choice = 0
+        return false
+    }
+    s.sub_handle = h
+    s.sub_enabled = true
+    s.sub_source = "embedded:${ordinal}"
+    s.sub_choice = 2 + ordinal
+    true
+}
+
+/// Detect and load a sidecar `.srt` / `.vtt` next to the current local media file.
+fn auto_load_sidecar(mut s: Session) needs { Host } {
+    clear_sub_handle(mut s)
+    s.sub_choice = 0
+    s.sub_sidecar_path = ""
+    if s.path.contains("://") { return }
+    let sr = sibling_path(s.path, ".srt")
+    if !sr.is_empty() && load_sub_sidecar(mut s, sr) { return }
+    let vt = sibling_path(s.path, ".vtt")
+    if !vt.is_empty() && load_sub_sidecar(mut s, vt) { return }
+    s.sub_sidecar_path = ""
+    s.sub_choice = 0
+}
+
+/// Choose the audio track matching the preferred language (ANY/0 picks the best track).
+fn choose_audio_track(handle: u64, count: u64, pref: u64) -> u64 needs { Host } {
+    if pref <= LANG_ANY || count == 0 { return 0 }
+    let i = 0
+    while i < count {
+        let l = audio_track_language(handle, i)
+        match lang_code(l) {
+            .Some(c) => { if c == pref { return i } },
+            .None => {}
+        }
+        i += 1
+    }
+    0
+}
+
+/// Load subtitles according to the saved preference: auto = sidecar only, off = none,
+/// any = preferred embedded track else sidecar, lang = matching embedded track else sidecar.
+fn load_preferred_subtitles(mut s: Session) needs { Host } {
+    clear_sub_handle(mut s)
+    s.sub_choice = 0
+    s.sub_sidecar_path = ""
+    let pref = s.settings.sub_lang
+    if pref == LANG_OFF { return }
+    if pref == LANG_AUTO {
+        auto_load_sidecar(mut s)
+        return
+    }
+    if pref == LANG_ANY {
+        if s.sub_tracks > 0 {
+            if load_sub_embedded(mut s, 0) { return }
+        }
+        auto_load_sidecar(mut s)
+        return
+    }
+    let i = 0
+    while i < s.sub_tracks {
+        let l = sub_track_language(s.media, i)
+        match lang_code(l) {
+            .Some(c) => {
+                if c == pref {
+                    if load_sub_embedded(mut s, i) { return }
+                }
+            },
+            .None => {}
+        }
+        i += 1
+    }
+    auto_load_sidecar(mut s)
+}
+
+fn try_sub_choice(mut s: Session, choice: u64) -> bool needs { Host } {
+    if choice == 1 {
+        if !s.sub_sidecar_path.is_empty() && load_sub_sidecar(mut s, s.sub_sidecar_path.clone()) {
+            return true
+        }
+        if !s.path.contains("://") {
+            let sr = sibling_path(s.path, ".srt")
+            if !sr.is_empty() && load_sub_sidecar(mut s, sr) { return true }
+            let vt = sibling_path(s.path, ".vtt")
+            if !vt.is_empty() && load_sub_sidecar(mut s, vt) { return true }
+        }
+        return false
+    } else if choice >= 2 {
+        return load_sub_embedded(mut s, choice - 2)
+    }
+    return false
+}
+
+/// Cycle subtitles: off -> sidecar -> embedded track 0..N-1 -> off.
+fn cycle_subtitles(mut s: Session) -> bool needs { Host } {
+    let total = 2 + s.sub_tracks
+    let i = 1
+    while i <= total {
+        let c = (s.sub_choice + i) % total
+        if c == 0 {
+            clear_sub_handle(mut s)
+            s.sub_choice = 0
+            return true
+        }
+        if try_sub_choice(mut s, c) {
+            s.sub_enabled = true
+            return true
+        }
+        i += 1
+    }
+    clear_sub_handle(mut s)
+    s.sub_choice = 0
+    false
+}
+
+/// Enable the first available subtitle source (sidecar first, then embedded tracks).
+fn enable_subtitles(mut s: Session) -> bool needs { Host } {
+    if s.sub_enabled && s.sub_handle != 0 { return true }
+    let total = 2 + s.sub_tracks
+    let c = 1
+    while c < total {
+        if try_sub_choice(mut s, c) {
+            s.sub_enabled = true
+            return true
+        }
+        c += 1
+    }
+    false
+}
+
+// --- playlist / track switching -------------------------------------------------------
+
+fn track_event_json(s: Session) -> str {
+    "{\"event\":\"track\",\"index\":${s.playlist_idx},\"path\":${json_str(s.path)},\"duration_ms\":${ms3_from_ns(s.meta.duration_ns)}}"
+}
+
+/// Open playlist entry `idx` (replacing the current media handle), optionally starting
+/// playback. Keeps the window and control socket alive; reloads tracks and sidecar subs.
+fn open_track(mut s: Session, idx: u64, autoplay: bool) -> bool needs { Host, std.sys.Stdio } {
+    if idx >= s.playlist.len() { return false }
+    let path = s.playlist.get(idx) ?? return false
+    let h = Host.media_open(path, s.open_flags)
+    if h == 0 { return false }
+    let new_meta = match media_info(h) {
+        .Some(m) => m,
+        .None => {
+            let _ = Host.media_close(h)
+            return false
+        },
+    }
+    if s.media != 0 { audio_stop(s.media) }
+    s.audio_on = false
+    let old = s.media
+    s.media = h
+    if old != 0 { let _ = Host.media_close(old) }
+    s.path = path.clone()
+    s.meta = new_meta
+    s.frame_dur_ns = new_meta.frame_dur_ns()
+    let (pts0, idx0, _) = media_pts(h)
+    s.cur_pts_ns = pts0
+    s.cur_frame = idx0
+    s.last_decode_us = new_meta.decode_us
+    s.playlist_idx = idx
+    s.eof = false
+    s.playing = false
+    s.scrubbing = false
+    s.resume_after_scrub = false
+    s.audio_tracks = audio_track_count(h)
+    s.audio_track = choose_audio_track(h, s.audio_tracks, s.settings.audio_lang)
+    s.sub_tracks = sub_track_count(h)
+    s.sub_sidecar_path = ""
+    s.sub_choice = 0
+    clear_sub_handle(mut s)
+    load_preferred_subtitles(mut s)
+    if s.has_window { let _ = Host.window_set_title(basename(path)) }
+    if autoplay && (s.meta.kind == 0 || s.meta.kind == 2) {
+        s.playing = true
+        if s.meta.kind == 0 {
+            media_playback(s.media)
+            media_prepare_playback(s.media)
+        }
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = s.cur_pts_ns
+        audio_start_at(mut s, s.cur_pts_ns)
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = s.cur_pts_ns
+        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+    }
+    if s.has_window { let _ = present_frame(mut s) }
+    emit(mut s, track_event_json(s))
+    true
+}
+
+/// Step to the next/previous playlist entry. Returns false at the ends unless `wrap`.
+priv fn step_track(mut s: Session, forward: bool, autoplay: bool, wrap: bool) -> bool needs { Host, std.sys.Stdio } {
+    let n = s.playlist.len()
+    if n == 0 { return false }
+    let cur = s.playlist_idx
+    let target: u64 = 0
+    let has = false
+    if forward {
+        if cur + 1 < n { target = cur + 1; has = true }
+        else if wrap { target = 0; has = true }
+    } else {
+        if cur > 0 { target = cur - 1; has = true }
+        else if wrap { target = n - 1; has = true }
+    }
+    if !has { return false }
+    open_track(mut s, target, autoplay)
+}
+
+/// Open a file dropped on the window: append it to the playlist and switch to it.
+fn open_dropped(mut s: Session, path: str) -> bool needs { Host, std.sys.Stdio } {
+    if path.is_empty() { return false }
+    s.playlist.push(path.clone())
+    let idx = s.playlist.len() - 1
+    open_track(mut s, idx, true)
+}
+
+/// Advance to the next playlist entry after EOF, honoring shuffle and repeat-all. (Repeat-one
+/// and --loop are handled by the caller before this; without either, the end stops.)
+fn advance_after_eof(mut s: Session) -> bool needs { Host, std.sys.Stdio } {
+    let n = s.playlist.len()
+    if n == 0 { return false }
+    let cur = s.playlist_idx
+    if s.shuffle {
+        if n == 1 {
+            if s.repeat_mode == 2 { return open_track(mut s, 0, true) }
+            return false
+        }
+        s.rng_state = s.rng_state.wrapping_mul(6364136223846793005) + 1442695040888963407
+        let pick = (s.rng_state >> 33) % (n - 1)
+        let target = if pick >= cur { pick + 1 } else { pick }
+        return open_track(mut s, target, true)
+    }
+    if cur + 1 < n { return open_track(mut s, cur + 1, true) }
+    if s.repeat_mode == 2 { return open_track(mut s, 0, true) }
+    false
+}
+
+/// Handle one control-socket request line. Returns one JSON object (no trailing newline).
+pub fn handle_command(mut s: Session, req: str) -> str needs { Host, std.sys.Fs, std.sys.Stdio } {
+    let trimmed = req.trim()
+    if trimmed.is_empty() { return err_json("empty command") }
+    let sp = trimmed.find(" ") ?? trimmed.len()
+    let cmd = trimmed[0..sp].trim()
+    let rest = if sp < trimmed.len() { trimmed[sp..trimmed.len()].trim() } else { "" }
+    match cmd {
+        "state" => state_json(s, ""),
+        "info" => info_json(s),
+        "play" => {
+            if !do_play(mut s) { return err_json("play failed: ${host_error()}") }
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "pause" => {
+            do_pause(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "toggle" => {
+            let _ = do_toggle(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "seek" => {
+            if rest.is_empty() { return err_json("seek requires a time (e.g. 1.5s, f30, 50%, +2s)") }
+            let target = match parse_time_ns(rest, s.meta.fps_num, s.meta.fps_den, s.meta.duration_ns, s.cur_pts_ns) {
+                .Some(v) => v,
+                .None => return err_json("bad seek time '$rest'"),
+            }
+            if !do_seek(mut s, target) { return err_json("seek failed: ${host_error()}") }
+            state_json(s, "")
+        }
+        "step" => {
+            let n = if rest.is_empty() { 1 } else { std.num.parse_u64(rest) ?? return err_json("bad step count '$rest'") }
+            let _ = do_step(mut s, n, true)
+            state_json(s, "")
+        }
+        "back" => {
+            let n = if rest.is_empty() { 1 } else { std.num.parse_u64(rest) ?? return err_json("bad back count '$rest'") }
+            let _ = do_step(mut s, n, false)
+            state_json(s, "")
+        }
+        "next" => {
+            let _ = do_step(mut s, 1, true)
+            state_json(s, "")
+        }
+        "prev" => {
+            let _ = do_step(mut s, 1, false)
+            state_json(s, "")
+        }
+        "speed" => {
+            let v = match parse_f64(rest) {
+                .Some(x) => x,
+                .None => return err_json("bad speed '$rest'"),
+            }
+            if v < 0.05 || v > 32.0 { return err_json("speed must be in 0.05..32") }
+            s.speed = v
+            if s.playing {
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                audio_start_at(mut s, s.cur_pts_ns)
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+            }
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "volume" => {
+            let v = match parse_f64(rest) {
+                .Some(x) => x,
+                .None => return err_json("bad volume '$rest'"),
+            }
+            if v < 0.0 || v > 2.0 { return err_json("volume must be in 0..2") }
+            set_volume_pct(mut s, (v * 100.0 + 0.5).to_u64(), true)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "mute" => {
+            let on = match rest {
+                "on" | "true" | "1" => true,
+                "off" | "false" | "0" => false,
+                "toggle" | "" => !s.settings.muted,
+                _ => return err_json("mute wants on|off|toggle"),
+            }
+            set_muted(mut s, on)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "audio_track" => {
+            if s.audio_tracks == 0 { return err_json("no audio tracks") }
+            let want: u64 = 0
+            if rest == "next" {
+                want = (s.audio_track + 1) % s.audio_tracks
+            } else if rest == "prev" {
+                want = if s.audio_track == 0 { s.audio_tracks - 1 } else { s.audio_track - 1 }
+            } else if rest.is_empty() {
+                want = s.audio_track
+            } else {
+                want = std.num.parse_u64(rest) ?? return err_json("audio_track wants <n|next|prev>")
+                if want >= s.audio_tracks { return err_json("audio_track out of range (0..${s.audio_tracks - 1})") }
+            }
+            s.audio_track = want
+            if s.playing {
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                audio_start_at(mut s, s.cur_pts_ns)
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+            }
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "sub" | "subs" => {
+            if rest.is_empty() || rest == "next" {
+                if rest == "next" || rest.is_empty() { let _ = cycle_subtitles(mut s) }
+            } else if rest == "off" || rest == "none" {
+                clear_sub_handle(mut s)
+                s.sub_choice = 0
+            } else if rest == "on" {
+                if !enable_subtitles(mut s) { return err_json("no subtitles available: ${host_error()}") }
+            } else if rest.starts_with("embedded ") {
+                let arg = rest[9..rest.len()].trim()
+                let ord = std.num.parse_u64(arg) ?? return err_json("sub embedded wants a track index")
+                if !load_sub_embedded(mut s, ord) { return err_json("sub embedded failed: ${host_error()}") }
+            } else {
+                // Treat the remainder as an external subtitle path (spaces allowed).
+                if !load_sub_sidecar(mut s, rest) { return err_json("sub load failed: ${host_error()}") }
+            }
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "pitch" => {
+            if rest == "toggle" { s.preserve_pitch = !s.preserve_pitch } else {
+                match parse_toggle(rest) {
+                    .Some(v) => s.preserve_pitch = v,
+                    .None => return err_json("pitch wants on|off|toggle"),
+                }
+            }
+            if s.playing {
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                audio_start_at(mut s, s.cur_pts_ns)
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+            }
+            state_json(s, "")
+        }
+        "playlist" => {
+            if rest.starts_with("add ") {
+                let p = rest[4..rest.len()].trim()
+                if p.is_empty() { return err_json("playlist add wants a path") }
+                s.playlist.push(p.clone())
+            } else if rest.starts_with("remove ") {
+                let arg = rest[7..rest.len()].trim()
+                let idx = std.num.parse_u64(arg) ?? return err_json("playlist remove wants an index")
+                if idx >= s.playlist.len() { return err_json("playlist index out of range") }
+                if idx == s.playlist_idx { return err_json("cannot remove the current playlist entry") }
+                let rebuilt: Vec<str> = Vec.new<str>()
+                let i = 0
+                while i < s.playlist.len() {
+                    if i != idx { rebuilt.push(s.playlist.get(i) ?? "") }
+                    i += 1
+                }
+                s.playlist = rebuilt
+                if idx < s.playlist_idx { s.playlist_idx -= 1 }
+            } else if rest == "clear" {
+                let cur_path = s.path.clone()
+                let fresh: Vec<str> = Vec.new<str>()
+                fresh.push(cur_path)
+                s.playlist = fresh
+                s.playlist_idx = 0
+            } else if rest == "next" {
+                let auto = s.playing
+                if !step_track(mut s, true, auto, true) { return err_json("playlist is empty") }
+            } else if rest == "prev" {
+                let auto = s.playing
+                if !step_track(mut s, false, auto, true) { return err_json("playlist is empty") }
+            } else if rest.starts_with("goto ") || rest.starts_with("play ") {
+                let off: u64 = if rest.starts_with("goto ") { 5 } else { 5 }
+                let arg = rest[off..rest.len()].trim()
+                let idx = std.num.parse_u64(arg) ?? return err_json("playlist goto wants an index")
+                if idx >= s.playlist.len() { return err_json("playlist index out of range") }
+                let auto = s.playing
+                if !open_track(mut s, idx, auto) { return err_json("track open failed: ${host_error()}") }
+            }
+            state_json(s, "")
+        }
+        "queue" => {
+            if rest.is_empty() {
+                state_json(s, "")
+            } else {
+                s.playlist.push(rest.clone())
+                state_json(s, "")
+            }
+        }
+        "track" => {
+            if rest.is_empty() {
+                state_json(s, "")
+            } else if rest == "next" {
+                let auto = s.playing
+                if !step_track(mut s, true, auto, true) { return err_json("no next track") }
+                state_json(s, "")
+            } else if rest == "prev" {
+                let auto = s.playing
+                if !step_track(mut s, false, auto, true) { return err_json("no previous track") }
+                state_json(s, "")
+            } else {
+                let idx = std.num.parse_u64(rest) ?? return err_json("track wants <n|next|prev>")
+                if idx >= s.playlist.len() { return err_json("track index out of range") }
+                let auto = s.playing
+                if !open_track(mut s, idx, auto) { return err_json("track open failed: ${host_error()}") }
+                state_json(s, "")
+            }
+        }
+        "ui_scale" => {
+            let v = match parse_f64(rest) {
+                .Some(x) => x,
+                .None => return err_json("bad ui_scale '$rest'"),
+            }
+            if v < UI_SCALE_MIN || v > UI_SCALE_MAX { return err_json("ui_scale must be in 0.5..1.5") }
+            s.settings.ui_scale = v
+            ui_set_scale(v)
+            save_current_settings(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "auto_hide" => {
+            let ms = std.num.parse_u64(rest) ?? return err_json("bad auto_hide '$rest' (milliseconds)")
+            if ms < AUTO_HIDE_MIN_MS || ms > AUTO_HIDE_MAX_MS { return err_json("auto_hide must be in 500..10000 ms") }
+            s.settings.auto_hide_ms = ms
+            save_current_settings(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "audio" => {
+            let on = match rest {
+                "on" | "true" | "1" => true,
+                "off" | "false" | "0" => false,
+                "toggle" => !s.settings.audio,
+                _ => return err_json("audio wants on|off|toggle"),
+            }
+            set_audio_enabled(mut s, on)
+            save_current_settings(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "settings" => {
+            if !s.has_window { return err_json("no window (headless session)") }
+            let want = match rest {
+                "open" | "on" | "show" => 1i64,
+                "close" | "off" | "hide" => 0i64,
+                "toggle" | "" => -1i64,
+                _ => return err_json("settings wants open|close|toggle"),
+            }
+            let _ = Host.window_settings(want)
+            let _ = present_frame(mut s)
+            state_json(s, "")
+        }
+        "loop" => {
+            if rest == "toggle" {
+                s.loop_play = !s.loop_play
+            } else {
+                match parse_toggle(rest) {
+                    .Some(v) => s.loop_play = v,
+                    .None => return err_json("loop wants on|off|toggle"),
+                }
+            }
+            s.repeat_mode = if s.loop_play { 1 } else { 0 }
+            state_json(s, "")
+        }
+        "repeat" => {
+            if rest == "toggle" {
+                s.repeat_mode = if s.repeat_mode == 0 { 2 } else if s.repeat_mode == 2 { 1 } else { 0 }
+            } else if rest == "off" || rest == "none" {
+                s.repeat_mode = 0
+            } else if rest == "one" || rest == "song" {
+                s.repeat_mode = 1
+            } else if rest == "all" {
+                s.repeat_mode = 2
+            } else {
+                return err_json("repeat wants off|one|all|toggle")
+            }
+            s.loop_play = s.repeat_mode == 1
+            state_json(s, "")
+        }
+        "shuffle" => {
+            if rest == "toggle" {
+                s.shuffle = !s.shuffle
+            } else {
+                match parse_toggle(rest) {
+                    .Some(v) => s.shuffle = v,
+                    .None => return err_json("shuffle wants on|off|toggle"),
+                }
+            }
+            state_json(s, "")
+        }
+        "chapter" => {
+            let n = chapter_count(s.media)
+            if n == 0 { return err_json("no chapters in this media") }
+            let cur = chapter_at(s)
+            let want: u64 = 0
+            if rest.is_empty() || rest == "next" {
+                if cur < 0 { want = 0 } else if cur + 1 < n.to_i64() { want = (cur + 1).to_u64() } else { want = n - 1 }
+            } else if rest == "prev" {
+                want = if cur <= 0 { 0 } else { (cur - 1).to_u64() }
+            } else {
+                want = std.num.parse_u64(rest) ?? return err_json("chapter wants <n|next|prev>")
+                if want >= n { return err_json("chapter out of range (0..${n - 1})") }
+            }
+            let (cs, _, _) = chapter_info(s.media, want)
+            if !do_seek(mut s, cs.to_i64()) { return err_json("chapter seek failed: ${host_error()}") }
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "context" => {
+            if !s.has_window { return err_json("no window (headless session)") }
+            if rest == "close" || rest == "off" {
+                let _ = Host.window_context(-1, -1)
+            } else if rest.is_empty() {
+                let _ = Host.window_context((s.win_w / 2).to_i64(), (s.win_h / 2).to_i64())
+            } else {
+                let sp = rest.find(" ") ?? rest.len()
+                let xs = rest[0..sp].trim()
+                let ys = if sp < rest.len() { rest[sp..rest.len()].trim() } else { "" }
+                let x = std.num.parse_i64(xs) ?? return err_json("context wants x y or close")
+                let y = std.num.parse_i64(ys) ?? return err_json("context wants x y or close")
+                let _ = Host.window_context(x, y)
+            }
+            let _ = present_frame(mut s)
+            state_json(s, "")
+        }
+        "sub_scale" => {
+            let v = match parse_f64(rest) {
+                .Some(x) => x,
+                .None => return err_json("bad sub_scale '$rest'"),
+            }
+            if v < 0.5 || v > 2.5 { return err_json("sub_scale must be in 0.5..2.5") }
+            s.sub_scale = v
+            s.settings.sub_scale = v
+            save_current_settings(mut s)
+            let spct = (s.sub_scale * 100.0 + 0.5).to_u64()
+            let ppct = (s.sub_pos * 100.0 + 0.5).to_u64()
+            let _ = Host.window_set_subtitle_style(spct, ppct)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "sub_pos" => {
+            let v = match parse_f64(rest) {
+                .Some(x) => x,
+                .None => return err_json("bad sub_pos '$rest'"),
+            }
+            if v < 0.0 || v > 100.0 { return err_json("sub_pos must be in 0..100") }
+            s.sub_pos = v
+            s.settings.sub_pos = v
+            save_current_settings(mut s)
+            let spct = (s.sub_scale * 100.0 + 0.5).to_u64()
+            let ppct = (s.sub_pos * 100.0 + 0.5).to_u64()
+            let _ = Host.window_set_subtitle_style(spct, ppct)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "audio_lang" => {
+            let cur = s.settings.audio_lang
+            let next: u64 = 0
+            if rest == "next" { next = audio_lang_cycle(cur, 1) }
+            else if rest == "prev" { next = audio_lang_cycle(cur, -1) }
+            else if rest == "any" { next = LANG_ANY }
+            else {
+                next = match lang_code(rest) {
+                    .Some(v) => v,
+                    .None => return err_json("audio_lang wants any|<3-letter code>|next|prev"),
+                }
+            }
+            s.settings.audio_lang = next
+            s.audio_track = choose_audio_track(s.media, s.audio_tracks, next)
+            if s.playing && s.audio_track < s.audio_tracks {
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                audio_start_at(mut s, s.cur_pts_ns)
+                s.clock_anchor_wall = Host.now_ns()
+                s.clock_anchor_pos = s.cur_pts_ns
+                s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+            }
+            save_current_settings(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "sub_lang" => {
+            let cur = s.settings.sub_lang
+            let next: u64 = 0
+            if rest == "next" { next = sub_lang_cycle(cur, 1) }
+            else if rest == "prev" { next = sub_lang_cycle(cur, -1) }
+            else if rest == "auto" { next = LANG_AUTO }
+            else if rest == "off" || rest == "none" { next = LANG_OFF }
+            else if rest == "any" { next = LANG_ANY }
+            else {
+                next = match lang_code(rest) {
+                    .Some(v) => v,
+                    .None => return err_json("sub_lang wants auto|off|any|<3-letter code>|next|prev"),
+                }
+            }
+            s.settings.sub_lang = next
+            load_preferred_subtitles(mut s)
+            save_current_settings(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "zoom" => {
+            if rest == "fit" || rest == "contain" {
+                set_zoom(mut s, 0)
+            } else if rest == "actual" || rest == "1:1" {
+                set_zoom(mut s, 1)
+            } else if rest == "fill" || rest == "stretch" {
+                set_zoom(mut s, 2)
+            } else {
+                return err_json("zoom wants fit|fill|actual")
+            }
+            s.settings.zoom = s.zoom
+            save_current_settings(mut s)
+            if s.has_window {
+                let _ = present_frame(mut s)
+            }
+            state_json(s, "")
+        }
+        "scaler" => {
+            let code: u64 = 0
+            if rest == "toggle" {
+                code = if s.settings.scaler == SCALER_BILINEAR { SCALER_CUBIC } else { SCALER_BILINEAR }
+            } else {
+                code = match scaler_code(rest) {
+                    .Some(v) => v,
+                    .None => return err_json("scaler wants bilinear|cubic|toggle"),
+                }
+            }
+            if Host.gpu_set_scaler(code, scaler_shader_source()) != 0 {
+                return err_json("scaler shader failed: ${host_error()}")
+            }
+            s.settings.scaler = code
+            save_current_settings(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+            state_json(s, "")
+        }
+        "fullscreen" => {
+            if rest == "toggle" {
+                set_fullscreen(mut s, !s.fullscreen)
+            } else {
+                match parse_toggle(rest) {
+                    .Some(v) => set_fullscreen(mut s, v),
+                    .None => return err_json("fullscreen wants on|off|toggle"),
+                }
+            }
+            state_json(s, "")
+        }
+        "resize" => {
+            let parsed = match parse_size(rest) {
+                .Some(v) => v,
+                .None => return err_json("resize wants WxH"),
+            }
+            if !s.has_window { return err_json("no window (headless session)") }
+            if Host.window_resize(parsed.0, parsed.1) != 0 { return err_json("resize failed: ${host_error()}") }
+            if !present_frame(mut s) { return err_json("repaint failed: ${host_error()}") }
+            state_json(s, "")
+        }
+        "frame" => {
+            if rest.is_empty() { return err_json("frame requires an output path") }
+            if !save_png(s.media, rest) { return err_json("frame save failed: ${host_error()}") }
+            "{\"ok\":true,\"out\":${json_str(rest)},\"position_ms\":${ms3_from_ns_i64(s.cur_pts_ns)},\"frame_index\":${s.cur_frame}}"
+        }
+        "events" => {
+            if rest == "toggle" {
+                s.events = !s.events
+            } else {
+                match parse_toggle(rest) {
+                    .Some(v) => s.events = v,
+                    .None => return err_json("events wants on|off|toggle"),
+                }
+            }
+            "{\"ok\":true,\"events\":${bool_str(s.events)}}"
+        }
+        "ping" => "{\"ok\":true,\"pong\":true}",
+        "help" => help_json(),
+        "quit" => {
+            s.quit = true
+            "{\"ok\":true,\"quitting\":true}"
+        }
+        "close" => {
+            s.quit = true
+            "{\"ok\":true,\"quitting\":true}"
+        }
+        "exit" => {
+            s.quit = true
+            "{\"ok\":true,\"quitting\":true}"
+        }
+        _ => err_json("unknown command '$cmd'"),
+    }
+}
+
+fn bump_volume(mut s: Session, dir: i64) needs { Host, std.sys.Fs } {
+    let cur = (s.settings.volume * 100.0 + 0.5).to_i64()
+    let next = cur + dir * 5
+    let clamped = if next < 0 { 0i64 } else if next > 200 { 200i64 } else { next }
+    set_volume_pct(mut s, clamped.to_u64(), true)
+    if s.has_window { let _ = present_frame(mut s) }
+}
+
+fn bump_seek(mut s: Session, dir: i64) needs { Host } {
+    if s.meta.kind == 1 || s.meta.duration_ns == 0 { return }
+    let _ = do_seek(mut s, s.cur_pts_ns + dir * 5_000_000_000)
+    if s.has_window { let _ = present_frame(mut s) }
+}
+
+/// True when `key` is a key-press that `handle_key` should act on.
+fn handle_key(mut s: Session, key: u64) needs { Host, std.sys.Fs, std.sys.Stdio } {
+    match key {
+        1 => {
+            // Esc: leave fullscreen, otherwise quit.
+            if s.fullscreen {
+                set_fullscreen(mut s, false)
+                let _ = present_frame(mut s)
+            } else {
+                s.quit = true
+            }
+        }
+        16 => s.quit = true, // q
+        57 => {
+            let _ = do_toggle(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        33 => {
+            // f
+            set_fullscreen(mut s, !s.fullscreen)
+        }
+        105 => {
+            // Left: -5s
+            let _ = do_seek(mut s, s.cur_pts_ns - 5_000_000_000)
+        }
+        106 => {
+            // Right: +5s
+            let _ = do_seek(mut s, s.cur_pts_ns + 5_000_000_000)
+        }
+        102 => {
+            // Home
+            let _ = do_seek(mut s, 0)
+        }
+        107 => {
+            // End
+            let end = s.meta.duration_ns.to_i64() - 1
+            let _ = do_seek(mut s, if end < 0 { 0 } else { end })
+        }
+        51 => {
+            let _ = do_step(mut s, 1, false) // comma
+        }
+        52 => {
+            let _ = do_step(mut s, 1, true) // period
+        }
+        19 => {
+            // r: restart
+            let _ = do_seek(mut s, 0)
+            let _ = do_play(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        2 => {
+            set_zoom(mut s, 0)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        3 => {
+            set_zoom(mut s, 1)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        11 => {
+            set_zoom(mut s, 0)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        49 => {
+            // n: next playlist track
+            let auto = s.playing
+            let _ = step_track(mut s, true, auto, true)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        48 => {
+            // b: previous playlist track
+            let auto = s.playing
+            let _ = step_track(mut s, false, auto, true)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        46 => {
+            // c: cycle subtitles off -> sidecar -> embedded tracks
+            let _ = cycle_subtitles(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        50 => {
+            // m: mute toggle
+            set_muted(mut s, !s.settings.muted)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        26 => bump_volume(mut s, -1), // [
+        27 => bump_volume(mut s, 1),  // ]
+        44 => {
+            // z: cycle zoom fit -> fill -> actual
+            let next = if s.zoom == 0 { 2u64 } else if s.zoom == 2 { 1u64 } else { 0u64 }
+            set_zoom(mut s, next)
+            if s.has_window { let _ = present_frame(mut s) }
+        }
+        104 => {
+            // PageUp: previous chapter
+            let n = chapter_count(s.media)
+            if n > 0 {
+                let cur = chapter_at(s)
+                let want: u64 = if cur <= 0 { 0 } else { (cur - 1).to_u64() }
+                let (cs, _, _) = chapter_info(s.media, want)
+                let _ = do_seek(mut s, cs.to_i64())
+                if s.has_window { let _ = present_frame(mut s) }
+            }
+        }
+        109 => {
+            // PageDown: next chapter
+            let n = chapter_count(s.media)
+            if n > 0 {
+                let cur = chapter_at(s)
+                let want: u64 = if cur < 0 { 0 } else if cur + 1 < n.to_i64() { (cur + 1).to_u64() } else { n - 1 }
+                let (cs, _, _) = chapter_info(s.media, want)
+                let _ = do_seek(mut s, cs.to_i64())
+                if s.has_window { let _ = present_frame(mut s) }
+            }
+        }
+        30 => {
+            // a: next audio track
+            if s.audio_tracks > 1 {
+                s.audio_track = (s.audio_track + 1) % s.audio_tracks
+                if s.playing {
+                    s.clock_anchor_wall = Host.now_ns()
+                    s.clock_anchor_pos = s.cur_pts_ns
+                    audio_start_at(mut s, s.cur_pts_ns)
+                    s.clock_anchor_wall = Host.now_ns()
+                    s.clock_anchor_pos = s.cur_pts_ns
+                    s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+                }
+                if s.has_window { let _ = present_frame(mut s) }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_eof(mut s: Session) needs { Host, std.sys.Stdio } {
+    if s.loop_play && s.meta.kind == 2 {
+        audio_stop_now(mut s)
+        s.cur_pts_ns = 0
+        s.cur_frame = 0
+        s.eof = false
+        let _ = present_frame(mut s)
+        s.clock_anchor_wall = Host.now_ns()
+        s.clock_anchor_pos = 0
+        audio_start_at(mut s, 0)
+        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+        return
+    }
+    if s.loop_play && s.meta.kind == 0 {
+        audio_stop_now(mut s)
+        let (status, pts, dec_us, idx, _, _) = media_seek(s.media, 0)
+        if status == 0 {
+            s.cur_pts_ns = pts
+            s.cur_frame = idx
+            s.last_decode_us = dec_us
+            s.eof = false
+            let _ = present_frame(mut s)
+            media_prepare_playback(s.media)
+            audio_start_at(mut s, s.cur_pts_ns)
+            s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+            return
+        }
+    }
+    // Playlist: automatically advance to the next queued file at end of stream.
+    if (s.meta.kind == 0 || s.meta.kind == 2) && advance_after_eof(mut s) { return }
+    audio_stop_now(mut s)
+    s.eof = true
+    s.playing = false
+    if s.meta.kind == 2 && s.meta.duration_ns > 0 { s.cur_pts_ns = s.meta.duration_ns.to_i64() }
+    emit(mut s, eof_event_json(s))
+    if s.has_window {
+        let _ = present_frame(mut s)
+    }
+}
+
+/// Audio-only playback tick: audio position is the clock (or wall time when audio is off),
+/// and the conditions/timeline repaint at ~30 fps. There are no video frames to decode.
+fn tick_audio_playback(mut s: Session) needs { Host, std.sys.Stdio } {
+    let now = Host.now_ns()
+    if s.audio_on {
+        let apos = audio_position_ns(s.media)
+        if apos < 0 {
+            s.audio_on = false
+            s.clock_anchor_wall = now
+            s.clock_anchor_pos = s.cur_pts_ns
+        } else {
+            s.cur_pts_ns = apos
+        }
+    }
+    if !s.audio_on {
+        let elapsed = (now - s.clock_anchor_wall).to_f64() * s.speed
+        s.cur_pts_ns = s.clock_anchor_pos + elapsed.to_i64()
+    }
+    if s.meta.duration_ns > 0 && s.cur_pts_ns >= s.meta.duration_ns.to_i64() {
+        s.cur_pts_ns = s.meta.duration_ns.to_i64()
+        handle_eof(mut s)
+        return
+    }
+    if now >= s.next_due_ns {
+        let _ = present_frame(mut s)
+        s.next_due_ns = now + 33_333_333
+    }
+}
+
+/// Wall-clock wait for `media_ns` of media time at playback `speed`.
+fn media_wait_ns(media_ns: i64, speed: f64) -> u64 {
+    if media_ns <= 0 { return 0 }
+    let v = media_ns.to_f64() / speed
+    if v < 1000.0 { return 1000 }
+    (v + 0.5).to_u64()
+}
+
+/// One playback clock tick: decode the next frame, drop stale frames if behind, present.
+/// With audio active the audible audio position is the master clock; otherwise frames are
+/// scheduled from the local frame cadence (as before).
+fn tick_playback(mut s: Session) needs { Host, std.sys.Stdio } {
+    if s.meta.kind == 2 {
+        tick_audio_playback(mut s)
+        return
+    }
+    let interval = frame_interval_ns(s)
+    if interval == 0 {
+        audio_stop_now(mut s)
+        s.playing = false
+        return
+    }
+    let now = Host.now_ns()
+    if now < s.next_due_ns { return }
+    let frame_media = if s.frame_dur_ns > 0 { s.frame_dur_ns.to_i64() } else { interval.to_i64() }
+    let lead_cap: i64 = 10_000_000
+    let lead_media = if frame_media / 2 < lead_cap { frame_media / 2 } else { lead_cap }
+    // Audio master clock: present the next frame when the audible position reaches its PTS
+    // (slightly early to cover display latency). If audio stopped/failed, fall back to the
+    // local frame clock.
+    if s.audio_on {
+        let apos = audio_position_ns(s.media)
+        if apos < 0 {
+            s.audio_on = false
+            s.next_due_ns = now + interval
+            return
+        }
+        let target = s.cur_pts_ns + frame_media - lead_media
+        if apos < target {
+            s.next_due_ns = now + media_wait_ns(target - apos, s.speed)
+            return
+        }
+    }
+    let due = s.next_due_ns
+    let (status, pts, dec_us, idx, _, _) = media_next(s.media)
+    if status == 1 {
+        handle_eof(mut s)
+        return
+    }
+    if status != 0 {
+        audio_stop_now(mut s)
+        s.playing = false
+        s.eof = true
+        emit(mut s, err_json("decode failed: ${host_error()}"))
+        return
+    }
+    let cur_pts = pts
+    let cur_idx = idx
+    let cur_dec = dec_us
+    if media_take_switched(s.media) {
+        // Auto mode just moved to a frame-threaded decoder; frame 0 was held during the
+        // one-time switch. Present this frame and restart the cadence from now.
+        s.cur_pts_ns = cur_pts
+        s.cur_frame = cur_idx
+        s.last_decode_us = cur_dec
+        s.eof = false
+        if !present_frame(mut s) {
+            s.playing = false
+            audio_stop_now(mut s)
+        }
+        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + interval }
+        return
+    }
+    if s.audio_on {
+        // Drop frames whose PTS is already well behind the audible audio position.
+        let drop_thresh = frame_media + frame_media / 2
+        let apos = audio_position_ns(s.media)
+        if apos < 0 { s.audio_on = false }
+        let skipping = true
+        while skipping && apos >= 0 && cur_pts + drop_thresh < apos {
+            s.frames_dropped += 1
+            let (st2, pts2, dec2, idx2, _, _) = media_next(s.media)
+            if st2 == 1 {
+                handle_eof(mut s)
+                return
+            }
+            if st2 != 0 {
+                audio_stop_now(mut s)
+                s.playing = false
+                s.eof = true
+                emit(mut s, err_json("decode failed: ${host_error()}"))
+                return
+            }
+            cur_pts = pts2
+            cur_idx = idx2
+            cur_dec = dec2
+            apos = audio_position_ns(s.media)
+            if apos < 0 { s.audio_on = false }
+        }
+        s.cur_pts_ns = cur_pts
+        s.cur_frame = cur_idx
+        s.last_decode_us = cur_dec
+        s.eof = false
+        if !present_frame(mut s) {
+            s.playing = false
+            audio_stop_now(mut s)
+        }
+        // Let the next tick compute the exact wait from the audio clock (subtracting the
+        // time this present took, so video never drifts behind audio).
+        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + interval }
+        return
+    }
+    // Local video clock: catch up by dropping decoded frames if a full frame or more late.
+    let skip = true
+    let next_due = due
+    while skip && now >= next_due + interval {
+        s.frames_dropped += 1
+        let (st2, pts2, dec2, idx2, _, _) = media_next(s.media)
+        if st2 == 1 {
+            handle_eof(mut s)
+            return
+        }
+        if st2 != 0 {
+            s.playing = false
+            s.eof = true
+            emit(mut s, err_json("decode failed: ${host_error()}"))
+            return
+        }
+        // One frame dropped; keep looping while still late for the next slot.
+        next_due += interval
+        // Store the newest decoded frame as the candidate to present.
+        cur_pts = pts2
+        cur_idx = idx2
+        cur_dec = dec2
+    }
+    s.cur_pts_ns = cur_pts
+    s.cur_frame = cur_idx
+    s.last_decode_us = cur_dec
+    s.eof = false
+    if !present_frame(mut s) {
+        s.playing = false
+    }
+    let base_due = next_due + interval
+    s.next_due_ns = if now > base_due + interval * 4 { now + interval } else { base_due }
+}
+
+/// Drain queued Wayland events (keys, resize, close, presentation feedback, pointer UI).
+fn process_window_events(mut s: Session) needs { Host, std.sys.Stdio, std.sys.Fs } {
+    let running = true
+    let seek_pending: i64 = -1
+    let seek_final: i64 = -1
+    while running {
+        let evbuf: buf<u64> = std.buf.filled<u64>(3, 0)
+        let fields = std.buf.slice_mut<u64>(mut evbuf, 0, 3)
+        let ev = Host.window_event(mut fields)
+        if ev == 0 { break }
+        if ev == 1 {
+            let key = evbuf.get(0)
+            let state = evbuf.get(1)
+            if state == 1 { handle_key(mut s, key) }
+        } else if ev == 2 {
+            // Window resized by the compositor: repaint the current frame at the new size.
+            if s.has_window && s.media != 0 {
+                let _ = present_frame(mut s)
+            }
+        } else if ev == 3 {
+            s.quit = true
+        } else if ev == 5 {
+            let age = evbuf.get(0)
+            s.presented_count += 1
+            s.last_presented_ns = s.boot_ns + age
+            if s.first_presented_ns == 0 {
+                s.first_presented_ns = s.last_presented_ns
+                if s.ready_printed {
+                    emit(mut s, presented_event_json(s))
+                }
+            }
+        } else if ev == 7 {
+            // Play/pause button or click on the video.
+            let _ = do_toggle(mut s)
+            if s.has_window { let _ = present_frame(mut s) }
+        } else if ev == 8 {
+            // Timeline drag started: pause while scrubbing, remember whether to resume.
+            if !s.scrubbing {
+                s.scrubbing = true
+                s.resume_after_scrub = s.playing
+                audio_stop_now(mut s)
+                s.playing = false
+            }
+            let _ = do_seek_fraction(mut s, evbuf.get(0))
+        } else if ev == 9 {
+            seek_pending = evbuf.get(0).to_i64()
+        } else if ev == 10 {
+            seek_final = evbuf.get(0).to_i64()
+        } else if ev == 11 {
+            let milli = evbuf.get(0)
+            if milli >= 50 && milli <= 32000 {
+                s.speed = milli.to_f64() / 1000.0
+                if s.playing {
+                    s.clock_anchor_wall = Host.now_ns()
+                    s.clock_anchor_pos = s.cur_pts_ns
+                    audio_start_at(mut s, s.cur_pts_ns)
+                    s.clock_anchor_wall = Host.now_ns()
+                    s.clock_anchor_pos = s.cur_pts_ns
+                    s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+                }
+                if s.has_window { let _ = present_frame(mut s) }
+            }
+        } else if ev == 12 {
+            // Hover/visibility change: repaint the overlay when the clock is not ticking.
+            if s.has_window && s.media != 0 && !s.playing {
+                let _ = present_frame(mut s)
+                // Keep animating the play-button fluid (hover/pull/splash) at ~50 fps.
+                s.ui_anim_due_ns = if Host.ui_animating() != 0 { Host.now_ns() + 20_000_000 } else { 0 }
+            }
+        } else if ev == 14 {
+            // Settings panel button: apply live, save the config file and repaint.
+            apply_settings_action(mut s, evbuf.get(0))
+            if s.has_window { let _ = present_frame(mut s) }
+        } else if ev == 15 {
+            // Volume slider drag (live, not saved until release). Fraction is ppm -> 0..200%.
+            let ppm = evbuf.get(0)
+            let pct = (ppm + 2500) / 5000
+            set_volume_pct(mut s, pct, false)
+            if s.has_window && !s.playing { let _ = present_frame(mut s) }
+        } else if ev == 16 {
+            // Volume slider release: apply final value, persist and repaint.
+            let ppm = evbuf.get(0)
+            let pct = (ppm + 2500) / 5000
+            set_volume_pct(mut s, pct, true)
+            if s.has_window { let _ = present_frame(mut s) }
+        } else if ev == 17 {
+            // Main-bar mute stamp.
+            let next_muted = !s.settings.muted
+            set_muted(mut s, next_muted)
+            if s.has_window { let _ = present_frame(mut s) }
+        } else if ev == 18 {
+            // Mouse wheel over the window: volume +/- 5% per notch (0..200%).
+            let dir = evbuf.get(0).to_i64()
+            bump_volume(mut s, dir)
+        } else if ev == 19 {
+            // Shift+wheel / horizontal wheel: seek +/- 5 seconds.
+            let dir = evbuf.get(0).to_i64()
+            bump_seek(mut s, dir)
+        } else if ev == 20 {
+            // Drag-and-drop: open the dropped media file (appended to the playlist).
+            let drop_path = window_take_drop()
+            if !drop_path.is_empty() {
+                if !open_dropped(mut s, drop_path) {
+                    emit(mut s, err_json("drop open failed: ${host_error()}"))
+                }
+            }
+        } else if ev == 21 {
+            // Compact right-click context menu action (BP_UI_CTX_* value).
+            let act = evbuf.get(0)
+            if act == 0 {
+                let _ = do_toggle(mut s)
+                if s.has_window { let _ = present_frame(mut s) }
+            } else if act == 1 {
+                set_muted(mut s, !s.settings.muted)
+                if s.has_window { let _ = present_frame(mut s) }
+            } else if act == 2 {
+                let auto = s.playing
+                let _ = step_track(mut s, true, auto, true)
+                if s.has_window { let _ = present_frame(mut s) }
+            } else if act == 3 {
+                // Next audio track (context menu "AUDIO TRACK").
+                if s.audio_tracks > 1 {
+                    s.audio_track = (s.audio_track + 1) % s.audio_tracks
+                    if s.playing {
+                        s.clock_anchor_wall = Host.now_ns()
+                        s.clock_anchor_pos = s.cur_pts_ns
+                        audio_start_at(mut s, s.cur_pts_ns)
+                        s.clock_anchor_wall = Host.now_ns()
+                        s.clock_anchor_pos = s.cur_pts_ns
+                        s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+                    }
+                    if s.has_window { let _ = present_frame(mut s) }
+                }
+            } else if act == 4 {
+                let _ = cycle_subtitles(mut s)
+                if s.has_window { let _ = present_frame(mut s) }
+            } else if act == 5 {
+                set_fullscreen(mut s, !s.fullscreen)
+            } else if act == 6 {
+                if s.has_window {
+                    let _ = Host.window_settings(-1)
+                    let _ = present_frame(mut s)
+                }
+            }
+        }
+    }
+    if seek_final >= 0 {
+        let _ = do_seek_fraction(mut s, seek_final.to_u64())
+        s.scrubbing = false
+        if s.resume_after_scrub {
+            s.resume_after_scrub = false
+            if !s.eof { let _ = do_play(mut s) }
+        }
+        if s.has_window { let _ = present_frame(mut s) }
+    } else if seek_pending >= 0 {
+        let _ = do_seek_fraction(mut s, seek_pending.to_u64())
+    }
+}
+
+/// Accept every pending control connection, answer one request each, and close.
+fn serve_connections(mut s: Session) needs { Host, std.sys.Fs, std.sys.Stdio } {
+    let more = true
+    while more {
+        let cfd = Host.ctl_accept(s.listener)
+        if cfd < 0 { break }
+        let req = std.bytes.Bytes.new()
+        let done = false
+        let chunk: buf<u8> = std.buf.filled<u8>(SOCK_CHUNK, 0)
+        while !done && req.len() < SOCK_REQ_CAP {
+            let sl: [u8] = std.buf.slice_mut<u8>(mut chunk, 0, SOCK_CHUNK)
+            let n = Host.ctl_read(cfd, mut sl)
+            if n <= 0 {
+                done = true
+            } else {
+                let got = n.to_u64()
+                let take = if got > SOCK_CHUNK { SOCK_CHUNK } else { got }
+                let ro: [u8] = std.buf.slice<u8>(chunk, 0, take)
+                req.push_bytes(ro)
+                if has_byte(ro, 10) { done = true }
+            }
+        }
+        let text = req.to_str() ?? ""
+        let resp = handle_command(mut s, text)
+        let msg = "$resp\n"
+        let _ = Host.ctl_write(cfd, msg)
+        let _ = Host.ctl_close(cfd)
+    }
+}
+
+const SOCK_CHUNK: u64 = 4096
+const SOCK_REQ_CAP: u64 = 16384
+
+fn session_cleanup(mut s: Session) needs { Host } {
+    audio_stop(s.media)
+    s.audio_on = false
+    if s.sub_handle != 0 {
+        subtitle_free(s.sub_handle)
+        s.sub_handle = 0
+    }
+    if s.listener >= 0 {
+        let _ = Host.ctl_close(s.listener)
+        s.listener = -1
+        if !s.sock_path.is_empty() {
+            let _ = Host.unlink(s.sock_path)
+        }
+    }
+    if s.media != 0 {
+        let _ = Host.media_close(s.media)
+        s.media = 0
+    }
+    if s.gpu {
+        let _ = Host.gpu_shutdown()
+        s.gpu = false
+    }
+    if s.has_window {
+        let _ = Host.window_close()
+        s.has_window = false
+    }
+}
+
+fn default_socket_path(pid: i64) -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
+    "$dir/bloodplayer-$pid.sock"
+}
+
+/// Run a player session from parsed options. Returns the process exit status.
+pub fn run_session(move options: Options) -> u8 needs { Host, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let boot = Host.boot_ns()
+    let pid = Host.pid()
+    // Settings precedence: built-in defaults < config file < CLI flags (--volume/--no-audio).
+    let settings_path = config_path(options.config_path)
+    let settings = load_settings(settings_path)
+    if options.volume_set {
+        settings.volume = options.volume
+        if options.volume > 0.0 { settings.muted = false }
+    }
+    if options.no_audio { settings.audio = false }
+    if !options.scaler.is_empty() {
+        match scaler_code(options.scaler) {
+            .Some(v) => settings.scaler = v,
+            .None => {}
+        }
+    }
+    if options.sub_scale_set { settings.sub_scale = options.sub_scale }
+    if options.sub_pos_set { settings.sub_pos = options.sub_pos }
+    if !options.audio_lang.is_empty() {
+        if options.audio_lang == "any" { settings.audio_lang = LANG_ANY } else {
+            match lang_code(options.audio_lang) {
+                .Some(v) => settings.audio_lang = v,
+                .None => {}
+            }
+        }
+    }
+    if !options.sub_lang.is_empty() {
+        if options.sub_lang == "auto" { settings.sub_lang = LANG_AUTO }
+        else if options.sub_lang == "off" { settings.sub_lang = LANG_OFF }
+        else if options.sub_lang == "any" { settings.sub_lang = LANG_ANY }
+        else {
+            match lang_code(options.sub_lang) {
+                .Some(v) => settings.sub_lang = v,
+                .None => {}
+            }
+        }
+    }
+    // Build the initial playlist: main path + extra positional/--queue paths + --playlist file.
+    let playlist: Vec<str> = Vec.new<str>()
+    playlist.push(options.path.clone())
+    let qn = 0
+    while qn < options.queue.len() {
+        let qp = options.queue.get(qn) ?? ""
+        if !qp.is_empty() { playlist.push(qp.clone()) }
+        qn += 1
+    }
+    if !options.playlist_path.is_empty() {
+        let extra = load_playlist_file(options.playlist_path)
+        let en = 0
+        while en < extra.len() {
+            let ep = extra.get(en) ?? ""
+            if !ep.is_empty() { playlist.push(ep.clone()) }
+            en += 1
+        }
+    }
+    let sub_path = options.sub_path.clone()
+    let subs_off = options.subs_off
+    let preserve_pitch = !options.no_pitch
+    ui_set_scale(settings.ui_scale)
+    let gpu_wanted = options.present == "dmabuf" && !options.headless
+    // --present dmabuf defaults to autodetected hardware decoding (NVDEC on NVIDIA, VAAPI on
+    // AMD/Intel) unless the user explicitly chose --hw; plain shm keeps the TTFF-optimal CPU path.
+    let hw_mode = if options.hw_set {
+        options.hw.clone()
+    } else if gpu_wanted {
+        "auto"
+    } else {
+        "none"
+    }
+    let flags = open_flags_hw(options.threads, options.slow_open, hw_mode)
+    if gpu_wanted && hw_mode != "none" { flags = flags | OPEN_ZEROCOPY }
+    let start_hint = if options.start_spec.is_empty() {
+        0i64
+    } else {
+        match parse_time_ns(options.start_spec, 0, 0, 0, 0) {
+            .Some(v) => v,
+            .None => -1i64,
+        }
+    }
+    let prefetch_ns = Host.now_ns()
+    let token = Host.media_prefetch(options.path, flags, start_hint)
+    if token == 0 {
+        return fail_json("open failed: ${host_error()}")
+    }
+    // Overlap Wayland setup with the background open + first decode.
+    let has_window = !options.headless
+    let probe_meta: MediaMeta = MediaMeta {
+        kind: 0, width: 0, height: 0, fps_num: 0, fps_den: 1, duration_ns: 0,
+        has_audio: false, codec_id: 0, pix_fmt: 0, bit_rate: 0, streams: 0,
+        n_frames: 0, rotation: 0, open_us: 0, decode_us: 0, frames_decoded: 0,
+    }
+    let have_probe = false
+    if has_window && !options.has_size {
+        match probe(options.path, flags) {
+            .Some(m) => {
+                probe_meta = m
+                have_probe = true
+            },
+            .None => {}
+        }
+    }
+    let w = if options.has_size {
+        options.width
+    } else if have_probe {
+        if probe_meta.kind == 2 { 960 }
+        else if probe_meta.width > 7680 { 7680 } else if probe_meta.width < 64 { 64 } else { probe_meta.width }
+    } else {
+        1280
+    }
+    let h = if options.has_size {
+        options.height
+    } else if have_probe {
+        if probe_meta.kind == 2 { 540 }
+        else if probe_meta.height > 4320 { 4320 } else if probe_meta.height < 64 { 64 } else { probe_meta.height }
+    } else {
+        720
+    }
+    let title = basename(options.path).clone()
+    if !options.title.is_empty() { title = options.title.clone() }
+    let window_open_start_ns = Host.now_ns()
+    let window_ready_ns = window_open_start_ns
+    let gpu_enabled = false
+    if has_window {
+        let wflags = (if options.fullscreen { 1 } else { 0 }) | (if options.has_size { 0 } else { 2 }) | (if gpu_wanted { 4 } else { 0 })
+        let r = Host.window_open(title, w, h, wflags)
+        if r != 0 {
+            let err = host_error()
+            let token_handle = Host.media_join(token)
+            if token_handle != 0 { let _ = Host.media_close(token_handle) }
+            return fail_json("window open failed: $err")
+        }
+        window_ready_ns = Host.now_ns()
+        let _ = probe_meta
+        if gpu_wanted {
+            let _ = Host.gpu_set_scaler(settings.scaler, scaler_shader_source())
+            if Host.gpu_init() != 0 {
+                let err = host_error()
+                let token_handle = Host.media_join(token)
+                if token_handle != 0 { let _ = Host.media_close(token_handle) }
+                let _ = Host.window_close()
+                return fail_json("GPU presentation unavailable: $err")
+            }
+            gpu_enabled = true
+        }
+    }
+    let handle = Host.media_join(token)
+    let frame_ready_ns = Host.now_ns()
+    if handle == 0 {
+        if has_window { let _ = Host.window_close() }
+        return fail_json("media open failed: ${host_error()}")
+    }
+    let meta = match media_info(handle) {
+        .Some(m) => m,
+        .None => {
+            let _ = Host.media_close(handle)
+            if has_window { let _ = Host.window_close() }
+            return fail_json("media info failed: ${host_error()}")
+        },
+    }
+    let sock_path = if options.no_socket {
+        ""
+    } else if !options.socket_path.is_empty() {
+        options.socket_path.clone()
+    } else {
+        default_socket_path(pid)
+    }
+    let listener: i64 = if options.no_socket {
+        -1
+    } else {
+        let fd = Host.ctl_listen(sock_path)
+        if fd < 0 {
+            let err = host_error()
+            let _ = Host.media_close(handle)
+            if has_window { let _ = Host.window_close() }
+            return fail_json("control socket failed: $err")
+        }
+        fd
+    }
+    let (pts0, idx0, has0) = media_pts(handle)
+    let _ = has0
+    let s = Session {
+        path: options.path.clone(),
+        media: handle,
+        meta,
+        has_window,
+        zoom: if options.zoom_set { options.zoom } else { settings.zoom },
+        fullscreen: options.fullscreen,
+        playing: false,
+        eof: false,
+        loop_play: options.loop_play,
+        speed: options.speed,
+        cur_pts_ns: pts0,
+        cur_frame: idx0,
+        frame_dur_ns: meta.frame_dur_ns(),
+        next_due_ns: 0,
+        ui_anim_due_ns: 0,
+        sock_path,
+        listener,
+        pid,
+        once: options.once,
+        headless: options.headless,
+        events: options.events,
+        auto_exit_ns: if options.auto_exit_ms > 0 { Host.now_ns() + options.auto_exit_ms * 1_000_000 } else { 0 },
+        boot_ns: boot,
+        prefetch_at_ns: prefetch_ns,
+        window_open_start_ns: if has_window { window_open_start_ns } else { 0 },
+        window_ready_ns: if has_window { window_ready_ns } else { 0 },
+        frame_ready_ns,
+        first_commit_ns: 0,
+        first_presented_ns: 0,
+        frames_presented: 0,
+        frames_dropped: 0,
+        presented_count: 0,
+        last_presented_ns: 0,
+        last_commit_ns: 0,
+        last_sws_us: 0,
+        last_decode_us: meta.decode_us,
+        last_present_us: 0,
+        win_w: 0,
+        win_h: 0,
+        dst_x: 0,
+        dst_y: 0,
+        dst_w: 0,
+        dst_h: 0,
+        quit: false,
+        ready_printed: false,
+        scrubbing: false,
+        resume_after_scrub: false,
+        gpu: gpu_enabled,
+        no_audio: !settings.audio,
+        audio_on: false,
+        audio_vol_milli: (settings.volume * 1000.0 + 0.5).to_u64(),
+        audio_error: "",
+        settings: settings,
+        config_path: settings_path,
+        settings_saved: false,
+        playlist,
+        playlist_idx: 0,
+        open_flags: flags,
+        audio_tracks: 0,
+        audio_track: 0,
+        preserve_pitch,
+        sub_handle: 0,
+        sub_enabled: false,
+        sub_source: "",
+        sub_sidecar_path: "",
+        sub_tracks: 0,
+        sub_choice: 0,
+        clock_anchor_wall: 0,
+        clock_anchor_pos: 0,
+        shuffle: false,
+        repeat_mode: if options.loop_play { 1u64 } else { 0u64 },
+        rng_state: (Host.now_ns() | 1u64),
+        sub_scale: settings.sub_scale,
+        sub_pos: settings.sub_pos,
+    }
+    // Track counts + initial subtitles (explicit --sub, or auto-detected sidecar `.srt`/`.vtt`).
+    s.audio_tracks = audio_track_count(handle)
+    s.audio_track = choose_audio_track(handle, s.audio_tracks, settings.audio_lang)
+    s.sub_tracks = sub_track_count(handle)
+    if !subs_off {
+        if !sub_path.is_empty() {
+            let _ = load_sub_sidecar(mut s, sub_path)
+        } else {
+            load_preferred_subtitles(mut s)
+        }
+    }
+    let _ = Host.window_set_subtitle_style((s.sub_scale * 100.0 + 0.5).to_u64(),
+                                           (s.sub_pos + 0.5).to_u64())
+    // Resolve a deferred start time (frames or percent) now that fps/duration are known.
+    if !options.start_spec.is_empty() && (meta.kind == 0 || meta.kind == 2) {
+        let target = parse_time_ns(options.start_spec, meta.fps_num, meta.fps_den, meta.duration_ns, 0) ?? 0i64
+        if meta.kind == 2 {
+            let clamped = if meta.duration_ns > 0 && target > meta.duration_ns.to_i64() {
+                meta.duration_ns.to_i64()
+            } else if target < 0 { 0i64 } else { target }
+            s.cur_pts_ns = clamped
+            s.cur_frame = 0
+        } else if start_hint < 0 || target != start_hint {
+            if target > 0 {
+                let (status, pts, dec_us, idx, _, _) = media_seek(handle, target)
+                if status == 0 {
+                    s.cur_pts_ns = pts
+                    s.cur_frame = idx
+                    s.last_decode_us = dec_us
+                }
+            }
+        }
+    }
+    if !present_frame(mut s) {
+        let err = host_error()
+        session_cleanup(mut s)
+        return fail_json("present failed: $err")
+    }
+    if (meta.kind == 0 || meta.kind == 2) && !options.paused {
+        s.playing = true
+        if meta.kind == 0 { media_playback(s.media) }
+        // --once only needs the first frame: skip the hybrid switch and audio device setup.
+        if !options.once {
+            if meta.kind == 0 { media_prepare_playback(s.media) }
+            s.clock_anchor_wall = Host.now_ns()
+            s.clock_anchor_pos = s.cur_pts_ns
+            audio_start_at(mut s, s.cur_pts_ns)
+            s.clock_anchor_wall = Host.now_ns()
+            s.clock_anchor_pos = s.cur_pts_ns
+        }
+        if meta.kind == 2 {
+            s.next_due_ns = Host.now_ns()
+        } else {
+            s.next_due_ns = if s.audio_on { Host.now_ns() } else { Host.now_ns() + playback_interval_ns(s) }
+        }
+    }
+    // Headless --once reports the first frame and exits immediately.
+    if options.once && !has_window {
+        let _ = write_line(state_json(s, "ready"))
+        s.ready_printed = true
+        session_cleanup(mut s)
+        return 0
+    }
+    // Without a window or control socket, finish the job and exit.
+    if !has_window && listener < 0 && (meta.kind == 1 || options.paused) {
+        let _ = write_line(state_json(s, "ready"))
+        s.ready_printed = true
+        session_cleanup(mut s)
+        return 0
+    }
+    if !options.once {
+        let _ = write_line(state_json(s, "ready"))
+        s.ready_printed = true
+    }
+    let once_deadline = if options.once && has_window { Host.now_ns() + 150_000_000 } else { 0 }
+    let running = true
+    while running {
+        process_window_events(mut s)
+        if s.quit { break }
+        let now = Host.now_ns()
+        if once_deadline != 0 && !s.ready_printed {
+            if s.first_presented_ns != 0 || now >= once_deadline {
+                let _ = write_line(state_json(s, "ready"))
+                s.ready_printed = true
+                break
+            }
+        }
+        if s.auto_exit_ns != 0 && now >= s.auto_exit_ns { break }
+        if !has_window && listener < 0 && (meta.kind == 0 || meta.kind == 2) {
+            if !options.paused || s.eof { if s.eof { break } }
+        }
+        if s.playing && !s.eof && (meta.kind == 0 || meta.kind == 2) && !(options.once && !s.ready_printed) {
+            tick_playback(mut s)
+        }
+        // UI animation (play-button blood fluid): repaint at ~50 fps while it is hovering,
+        // being pulled, splashing or settling. Normal-fps video ticks already repaint it; this
+        // covers paused sessions and low-fps/slow-motion playback. Animation-only repaints do
+        // not count in stats.frames_presented.
+        if s.has_window && (meta.kind == 0 || meta.kind == 2) && Host.ui_animating() != 0 {
+            let tnow = Host.now_ns()
+            if s.ui_anim_due_ns == 0 || tnow >= s.ui_anim_due_ns {
+                let _ = present_ui_anim(mut s)
+                s.ui_anim_due_ns = Host.now_ns() + 20_000_000
+            }
+        } else {
+            s.ui_anim_due_ns = 0
+        }
+        if !s.has_window && s.listener < 0 && s.eof { break }
+        // Sleep until the next frame deadline, UI animation tick or control request.
+        let timeout: i64 = if once_deadline != 0 && !s.ready_printed {
+            let rem = if once_deadline > now { (once_deadline - now) / 1_000_000 } else { 0 }
+            if rem > 20 { 20i64 } else { rem.to_i64() }
+        } else {
+            let tnow = Host.now_ns()
+            let vrem: i64 = if s.playing && !s.eof && (meta.kind == 0 || meta.kind == 2) {
+                let rem = if s.next_due_ns > tnow { (s.next_due_ns - tnow) / 1_000_000 } else { 0 }
+                (if rem > 50 { 50u64 } else { rem }).to_i64()
+            } else {
+                100i64
+            }
+            let arem: i64 = if s.ui_anim_due_ns != 0 {
+                let rem = if s.ui_anim_due_ns > tnow { (s.ui_anim_due_ns - tnow) / 1_000_000 } else { 0 }
+                (if rem > 20 { 20u64 } else { rem }).to_i64()
+            } else {
+                100i64
+            }
+            if vrem < arem { vrem } else { arem }
+        }
+        let bits = Host.window_poll(s.listener, timeout)
+        if (bits & 2) != 0 && s.listener >= 0 {
+            serve_connections(mut s)
+        }
+    }
+    if options.once && !s.ready_printed {
+        let _ = write_line(state_json(s, "ready"))
+        s.ready_printed = true
+    }
+    if s.events && s.ready_printed {
+        let _ = write_line("{\"event\":\"closed\",\"position_ms\":${ms3_from_ns_i64(s.cur_pts_ns)}}")
+    }
+    session_cleanup(mut s)
+    0
+}

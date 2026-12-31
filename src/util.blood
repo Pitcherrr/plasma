@@ -1,0 +1,163 @@
+/// Small formatting, parsing, and output helpers shared by the CLI and session layers.
+namespace bloodplayer
+
+pub fn now_ns() -> u64 needs { Host } { Host.now_ns() }
+
+/// Release version reported by `version` and `capabilities`.
+pub const APP_VERSION: str = "0.2.0"
+
+/// Milliseconds with three decimal places from a microsecond count (integer math, exact JSON).
+pub fn ms3_from_us(us: u64) -> str {
+    let whole = us / 1000
+    let frac = us % 1000
+    let out = "${whole}."
+    if frac < 100 { out.push("0") }
+    if frac < 10 { out.push("0") }
+    out.push("${frac}")
+    out
+}
+
+/// Milliseconds with three decimal places from a nanosecond count.
+pub fn ms3_from_ns(ns: u64) -> str { ms3_from_us(ns / 1000) }
+
+/// Milliseconds with three decimal places from a signed nanosecond count.
+pub fn ms3_from_ns_i64(ns: i64) -> str {
+    if ns < 0 {
+        let mag = (0i64 - ns).to_u64()
+        "-${ms3_from_ns(mag)}"
+    } else {
+        ms3_from_ns(ns.to_u64())
+    }
+}
+
+/// A JSON string literal for `s`.
+pub fn json_str(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    std.json.push_str(mut b, s)
+    b.to_str() ?? "\"\""
+}
+
+/// `true` / `false` for JSON interpolation.
+pub fn bool_str(v: bool) -> str {
+    if v { "true" } else { "false" }
+}
+
+/// True when `s` is empty.
+pub fn is_blank(s: str) -> bool { s.trim().is_empty() }
+
+/// True when byte `v` occurs in `bytes`.
+pub fn has_byte(bytes: [u8], v: u8) -> bool {
+    let i = 0
+    while i < bytes.len() {
+        if bytes[i] == v { return true }
+        i += 1
+    }
+    false
+}
+
+/// Join a directory and a relative path.
+pub fn join_path(dir: str, rel: str) -> str {
+    if rel.starts_with("/") || dir.is_empty() || dir == "." { rel.clone() }
+    else { "$dir/$rel" }
+}
+
+/// Last path component.
+pub fn basename(path: str) -> str {
+    let n = path.len()
+    if n == 0 { return "" }
+    let i = n
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == 47 { return path[i + 1..n].clone() }
+    }
+    path.clone()
+}
+
+/// Parse a duration/time spec into nanoseconds.
+/// Accepted: `1.5`, `1.5s`, `1500ms`, `900us`, `f30`/`frame:30` (needs fps), `50%` (needs duration).
+/// `base_ns` is added when the spec starts with `+` or `-`.
+pub fn parse_time_ns(spec: str, fps_num: u64, fps_den: u64, duration_ns: u64, base_ns: i64) -> Option<i64> {
+    let s = spec.trim()
+    if s.is_empty() { return .None }
+    if s == "start" { return .Some(0) }
+    if s == "end" { return .Some(duration_ns.to_i64()) }
+    let text = s
+    let sign: i64 = 1
+    if text.starts_with("+") {
+        text = text[1..text.len()]
+        sign = 1
+    } else if text.starts_with("-") {
+        text = text[1..text.len()]
+        sign = -1
+    }
+    if text.is_empty() { return .None }
+    if text.ends_with("%") {
+        let body = text[0..text.len() - 1]
+        let pct = std.num.parse_f64(body) ?? return .None
+        let val = (pct / 100.0 * duration_ns.to_f64()).to_i64()
+        return .Some(if s.starts_with("+") || s.starts_with("-") { base_ns + sign * val } else { val })
+    }
+    if text.starts_with("f") && text.len() > 1 {
+        let n = std.num.parse_i64(text[1..text.len()]) ?? return .None
+        if fps_num == 0 || fps_den == 0 { return .None }
+        let val = (n * fps_den.to_i64() * 1_000_000_000i64) / fps_num.to_i64()
+        return .Some(if s.starts_with("+") || s.starts_with("-") { base_ns + sign * val } else { val })
+    }
+    if text.starts_with("frame:") {
+        let n = std.num.parse_i64(text[6..text.len()]) ?? return .None
+        if fps_num == 0 || fps_den == 0 { return .None }
+        let val = (n * fps_den.to_i64() * 1_000_000_000i64) / fps_num.to_i64()
+        return .Some(if s.starts_with("+") || s.starts_with("-") { base_ns + sign * val } else { val })
+    }
+    let scale: f64 = 1_000_000_000.0
+    let body = text
+    if text.ends_with("ms") {
+        body = text[0..text.len() - 2]
+        scale = 1_000_000.0
+    } else if text.ends_with("us") {
+        body = text[0..text.len() - 2]
+        scale = 1_000.0
+    } else if text.ends_with("ns") {
+        body = text[0..text.len() - 2]
+        scale = 1.0
+    } else if text.ends_with("s") {
+        body = text[0..text.len() - 1]
+        scale = 1_000_000_000.0
+    }
+    let v = std.num.parse_f64(body) ?? return .None
+    if v < 0.0 { return .None }
+    let val = (v * scale).to_i64()
+    .Some(if s.starts_with("+") || s.starts_with("-") { base_ns + sign * val } else { val })
+}
+
+/// Parse a positive float (speed, zoom factor).
+pub fn parse_f64(s: str) -> Option<f64> {
+    let v = std.num.parse_f64(s.trim()) ?? return .None
+    if v != v { return .None }
+    .Some(v)
+}
+
+/// Parse `WxH` into (width, height).
+pub fn parse_size(s: str) -> Option<(u64, u64)> {
+    let i = s.find("x") ?? return .None
+    let w = std.num.parse_u64(s[0..i]) ?? return .None
+    let h = std.num.parse_u64(s[i + 1..s.len()]) ?? return .None
+    if w == 0 || h == 0 { return .None }
+    .Some((w, h))
+}
+
+pub fn write_line(s: str) -> bool needs { std.sys.Stdio } {
+    let ok = try { std.sys.Stdio.write_out("$s\n")?; true } catch { std.sys.IoError { .. } => false }
+    ok
+}
+
+pub fn write_err_line(s: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+    true
+}
+
+/// Print a JSON error object and return exit status 1.
+pub fn fail_json(message: str) -> u8 needs { std.sys.Stdio } {
+    let _ = write_line("{\"ok\":false,\"error\":${json_str(message)}}")
+    1
+}

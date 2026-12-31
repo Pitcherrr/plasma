@@ -1,0 +1,34 @@
+/// `bloodplayer`: a native Wayland video player and image displayer.
+Package {
+    name: "bloodplayer"
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
+    test_caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net]
+    ffi: .Some { value: Ffi {
+        symbols: ["bloodplayer_*"]
+        linux: Link {
+            c_sources: [
+                "linux/host.c",
+                "linux/bp_window.c",
+                "linux/bp_media.c",
+                "linux/bp_audio.c",
+                "linux/bp_stretch.c",
+                "linux/bp_subs.c",
+                "linux/bp_present.c",
+                "linux/bp_sock.c",
+                "linux/bp_ui.c",
+                "linux/bp_gpu.c",
+                "linux/protocol/xdg-shell-protocol.c",
+                "linux/protocol/presentation-time-protocol.c",
+                "linux/protocol/cursor-shape-v1-protocol.c",
+                "linux/protocol/tablet-v2-protocol.c",
+                "linux/protocol/linux-dmabuf-v1-protocol.c",
+            ]
+            c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror", "-Ivendor/ffmpeg-min/include", "-Ivendor/ffnvcodec/include", "-I/usr/include/libdrm"]
+            libs: ["avformat", "avcodec", "swscale", "swresample", "avutil", "dav1d", "va", "va-drm", "drm", "z", "ssl", "crypto", "wayland-client", "m", "pthread"]
+        }
+    } }
+    batches: [
+        Batch { name: "core", include: ["src/*.blood"] }
+        Batch { name: "cli", include: ["src/cli/*.blood"] }
+    ]
+}
